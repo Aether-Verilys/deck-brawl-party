@@ -1,5 +1,6 @@
 import { io } from 'socket.io-client';
 import { GameClient } from './engine/gameClient.js';
+import { createLocalRoomAdapter } from './net/localAdapter.js';
 import { sound } from './audio.js';
 import { ANIMALS, ITEMS, PLAYER_COLORS, HAT_STYLES, PHYSICS } from '../shared/constants.js';
 
@@ -8,7 +9,42 @@ const $ = (id) => document.getElementById(id);
 
 const canvas = $('game-canvas');
 const client = new GameClient(canvas);
-const socket = io();
+
+// Allow pointing a static frontend (e.g. Vercel) at a dedicated Socket.IO backend via VITE_SERVER_URL or ?server=...
+const configuredServerUrl = (
+  new URLSearchParams(window.location.search).get('server') ||
+  import.meta.env.VITE_SERVER_URL ||
+  ''
+).trim();
+
+const socket = io(configuredServerUrl || undefined, {
+  reconnectionAttempts: 2,
+  timeout: 3500
+});
+
+let usingLocalMode = false;
+let localAdapter = null;
+let serverFailedNoticeShown = false;
+
+function getTransport() {
+  if (usingLocalMode && localAdapter) return localAdapter;
+  return socket;
+}
+
+function activateLocalMode(reasonText) {
+  if (!usingLocalMode) {
+    usingLocalMode = true;
+    localAdapter = createLocalRoomAdapter({
+      onState: handleState,
+      onEvent: handleServerEvent
+    });
+  }
+  if (!serverFailedNoticeShown) {
+    serverFailedNoticeShown = true;
+    toast(reasonText || '🎮 当前为单机/AI模式（Vercel 不支持 WebSocket，多人联机请部署服务端并配置 VITE_SERVER_URL）', 4200);
+  }
+  return localAdapter;
+}
 
 const savedName = localStorage.getItem('lb_name') || `团子${Math.floor(Math.random() * 90 + 10)}`;
 let selectedAnimal = localStorage.getItem('lb_animal') || ANIMALS[0].id;
@@ -80,33 +116,42 @@ function onJoined(res) {
   showScreen('lobby');
 }
 
-function ensureConnected() {
-  if (socket.connected) return true;
-  toast('⏳ 正在连接服务器，请稍候或刷新页面…', 2600);
-  socket.connect();
-  return false;
+function ensureTransportAndEmit(event, payload, cb) {
+  if (socket.connected && !usingLocalMode) {
+    socket.emit(event, payload, cb);
+    return;
+  }
+  // If we're on a static host (e.g. Vercel) or backend is unreachable, seamlessly play locally with AI!
+  const adapter = activateLocalMode('🎮 未检测到联机后端，已自动切换为单机/AI模式（可直接游玩！）');
+  adapter.emit(event, payload, cb);
 }
 
+socket.on('connect', () => {
+  // If a real server connects before user starts a local room, prefer multiplayer!
+  if (!currentRoomCode) {
+    usingLocalMode = false;
+  }
+});
+
 socket.on('connect_error', () => {
-  toast('⚠️ 服务器连接中断，正在重连…', 2600);
+  if (!currentRoomCode) {
+    activateLocalMode('🎮 当前托管环境不支持 WebSocket，已自动启用单机/AI模式！');
+  }
 });
 
 $('btn-quick').onclick = () => {
   sound.ensure();
-  if (!ensureConnected()) return;
-  socket.emit('quick_play', getProfilePayload(), onJoined);
+  ensureTransportAndEmit('quick_play', getProfilePayload(), onJoined);
 };
 $('btn-create').onclick = () => {
   sound.ensure();
-  if (!ensureConnected()) return;
-  socket.emit('create_room', getProfilePayload(), onJoined);
+  ensureTransportAndEmit('create_room', getProfilePayload(), onJoined);
 };
 $('btn-join').onclick = () => {
   sound.ensure();
-  if (!ensureConnected()) return;
   const code = $('input-code').value.trim().toUpperCase();
   if (code.length < 4) { toast('请输入4位房间号'); return; }
-  socket.emit('join_room', { ...getProfilePayload(), code }, onJoined);
+  ensureTransportAndEmit('join_room', { ...getProfilePayload(), code }, onJoined);
 };
 
 $('mute-btn').onclick = () => { $('mute-btn').textContent = sound.toggleMute() ? '🔇' : '🔊'; };
@@ -117,7 +162,7 @@ $('btn-copy-link').onclick = async () => {
 };
 
 function leaveRoom() {
-  socket.emit('leave_room');
+  getTransport().emit('leave_room');
   currentRoomCode = null; latestState = null;
   client.clearEntities();
   $('overlay-secret').classList.add('hidden');
@@ -129,14 +174,14 @@ function leaveRoom() {
 $('btn-leave').onclick = leaveRoom;
 $('hud-leave-btn').onclick = leaveRoom;
 
-$('btn-bot-minus').onclick = () => { if (latestState?.hostId === myId) socket.emit('update_settings', { botTargetCount: Math.max(3, latestState.botTargetCount - 1) }); };
-$('btn-bot-plus').onclick = () => { if (latestState?.hostId === myId) socket.emit('update_settings', { botTargetCount: Math.min(8, latestState.botTargetCount + 1) }); };
-$('btn-start').onclick = () => { sound.ensure(); socket.emit('start_game'); };
-$('btn-play-again').onclick = () => { $('overlay-gameover').classList.add('hidden'); socket.emit('start_game'); };
-$('btn-back-lobby').onclick = () => { $('overlay-gameover').classList.add('hidden'); socket.emit('return_lobby'); };
-$('skill-loot').onclick = () => socket.emit('action_loot');
+$('btn-bot-minus').onclick = () => { if (latestState?.hostId === myId) getTransport().emit('update_settings', { botTargetCount: Math.max(3, latestState.botTargetCount - 1) }); };
+$('btn-bot-plus').onclick = () => { if (latestState?.hostId === myId) getTransport().emit('update_settings', { botTargetCount: Math.min(8, latestState.botTargetCount + 1) }); };
+$('btn-start').onclick = () => { sound.ensure(); getTransport().emit('start_game'); };
+$('btn-play-again').onclick = () => { $('overlay-gameover').classList.add('hidden'); getTransport().emit('start_game'); };
+$('btn-back-lobby').onclick = () => { $('overlay-gameover').classList.add('hidden'); getTransport().emit('return_lobby'); };
+$('skill-loot').onclick = () => getTransport().emit('action_loot');
 
-socket.on('state', (state) => {
+function handleState(state) {
   if (!currentRoomCode) return;
   latestState = state;
   client.updateState(state);
@@ -206,7 +251,7 @@ socket.on('state', (state) => {
         btn.className = 'inv-slot' + (itemId === 'jewel' ? ' passive' : '');
         btn.title = it.desc;
         btn.textContent = `${idx + 1}:${it.icon}${it.name}`;
-        btn.onclick = () => socket.emit('use_item', idx);
+        btn.onclick = () => getTransport().emit('use_item', idx);
         slotsEl.appendChild(btn);
       });
     }
@@ -257,9 +302,9 @@ socket.on('state', (state) => {
   } else {
     $('overlay-gameover').classList.add('hidden');
   }
-});
+}
 
-socket.on('event', ({ type, payload }) => {
+function handleServerEvent({ type, payload }) {
   if (type === 'sfx') sound.play(payload.name);
   else if (type === 'toast') toast(payload.text, 2400);
   else if (type === 'splash') {
@@ -269,7 +314,10 @@ socket.on('event', ({ type, payload }) => {
   else if (type === 'dash') client.spawnDashPuff(payload.x, payload.y, payload.z);
   else if (type === 'bump') client.spawnBumpRing(payload.x, payload.y, payload.z);
   else if (type === 'confetti') client.spawnConfettiBurst();
-});
+}
+
+socket.on('state', handleState);
+socket.on('event', handleServerEvent);
 
 const keys = new Set();
 let pendingJump = false, pendingDash = false, pendingBump = false;
@@ -281,10 +329,10 @@ window.addEventListener('keydown', (e) => {
   if (code === 'Space') { e.preventDefault(); pendingJump = true; }
   if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyJ') pendingDash = true;
   if (code === 'KeyF' || code === 'KeyK') pendingBump = true;
-  if (code === 'KeyE') socket.emit('action_loot');
-  if (code === 'Digit1') socket.emit('use_item', 0);
-  if (code === 'Digit2') socket.emit('use_item', 1);
-  if (code === 'Digit3') socket.emit('use_item', 2);
+  if (code === 'KeyE') getTransport().emit('action_loot');
+  if (code === 'Digit1') getTransport().emit('use_item', 0);
+  if (code === 'Digit2') getTransport().emit('use_item', 1);
+  if (code === 'Digit3') getTransport().emit('use_item', 2);
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
@@ -301,7 +349,7 @@ setInterval(() => {
 
   const yaw = client.getCameraYaw();
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
-  socket.emit('input', {
+  getTransport().emit('input', {
     moveX: ix * cos + iz * sin,
     moveZ: -ix * sin + iz * cos,
     jump: pendingJump, dash: pendingDash, bump: pendingBump

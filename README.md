@@ -24,3 +24,11 @@ npm run build
 npm start
 ```
 启动后访问 `http://localhost:3000`。
+
+## 在线部署说明（重要）
+- **Vercel（静态托管）**：Vercel Serverless **不支持常驻 WebSocket / Socket.IO 服务**。
+  - 若直接部署在 Vercel 且不配后端：前端已内置**纯浏览器本地 AI 引擎自动回退**，点击「快速上船」即可直接单机畅玩（带 5 个 AI 动物）。
+  - 若需要**公网多人实时联机**，请将本仓库部署到支持 WebSocket 的平台：
+    - **Render**：仓库已内置 `render.yaml`，连接 GitHub 即可一键部署，得到单个联机 URL！
+    - **Docker / Railway / Fly.io**：仓库已内置 `Dockerfile`。
+    - 部署好后端后，也可保留 Vercel 前端，只需在 Vercel 环境变量中设置 `VITE_SERVER_URL=https://你的后端域名`（或在网址后加 `?server=https://你的后端域名`）并重新部署即可！
