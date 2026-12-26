@@ -134,8 +134,8 @@ export class GameClient {
 
     this.camYaw = 0;
     this.camPitch = 0.48;
-    this.camDist = 11.6;
-    this.camTarget = new THREE.Vector3(0, 2.0, 1.5);
+    this.camDist = 13.5;
+    this.camTarget = new THREE.Vector3(0, 1.5, 1.5);
     this.shakeTime = 0;
     this.shakePower = 0;
 
@@ -268,9 +268,9 @@ export class GameClient {
       const a = Math.random() * Math.PI * 2;
       const spd = 2.5 + Math.random() * 4.5;
       this.addParticle(
-        new THREE.Vector3(x, -2.6, z),
-        new THREE.Vector3(Math.cos(a) * spd, 4.5 + Math.random() * 4.5, Math.sin(a) * spd),
-        '#e0f7ff', 0.24 + Math.random() * 0.16, 0.75, this.scene
+        new THREE.Vector3(x, -5.6, z),
+        new THREE.Vector3(Math.cos(a) * spd, 5.0 + Math.random() * 4.5, Math.sin(a) * spd),
+        '#e0f7ff', 0.28 + Math.random() * 0.18, 0.75, this.scene
       );
     }
     this.shake(0.25, 0.16);
@@ -356,7 +356,9 @@ export class GameClient {
     this.fog.color.lerp(new THREE.Color(megaStorm ? '#334155' : '#c8efff'), Math.min(1, dt * 3));
 
     this.ocean.update(time, waveInt);
-    this.ship.update(time, roll, pitch);
+    const localMeshForCutaway = this.localPlayerId ? this.characterMeshes.get(this.localPlayerId) : null;
+    const localY = localMeshForCutaway?.data?.y ?? 0;
+    this.ship.update(time, roll, pitch, localY);
 
     for (const mesh of this.taskMeshes.values()) {
       if (!mesh.visible) continue;
@@ -444,13 +446,13 @@ export class GameClient {
       const dz = this.camTarget.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
       this.camera.position.lerp(new THREE.Vector3(dx, dy, dz), Math.min(1, dt * 7));
     } else if (inMatch) {
-      this.camTarget.lerp(new THREE.Vector3(0, 2.0, 1.5), dt * 3);
+      this.camTarget.lerp(new THREE.Vector3(0, 1.5, 1.5), dt * 3);
       const a = time * 0.18;
-      this.camera.position.lerp(new THREE.Vector3(Math.sin(a) * 21, 15, Math.cos(a) * 21), dt * 3);
+      this.camera.position.lerp(new THREE.Vector3(Math.sin(a) * 30, 20, Math.cos(a) * 32), dt * 3);
     } else {
-      const a = time * 0.16 + 0.55;
-      this.camTarget.lerp(new THREE.Vector3(0, 2.0, 0.5), dt * 3);
-      this.camera.position.lerp(new THREE.Vector3(Math.sin(a) * 24, 13.5 + Math.sin(time * 0.4) * 1.1, Math.cos(a) * 26), dt * 3);
+      const a = time * 0.15 + 0.55;
+      this.camTarget.lerp(new THREE.Vector3(0, 1.5, 0.5), dt * 3);
+      this.camera.position.lerp(new THREE.Vector3(Math.sin(a) * 34, 18.5 + Math.sin(time * 0.4) * 1.4, Math.cos(a) * 36), dt * 3);
     }
 
     let sx = 0, sy = 0;

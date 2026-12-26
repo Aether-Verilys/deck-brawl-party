@@ -52,19 +52,19 @@ export function createOceanEnvironment(scene) {
   ocean.receiveShadow = true;
   group.add(ocean);
 
-  // Ship foam wake trail behind stern
+  // Ship foam wake trail behind stern (scaled for grand 4-tier cruise ship!)
   const wakeGroup = new THREE.Group();
-  wakeGroup.position.set(0, SHIP.WATER_Y + 0.08, 16.5);
+  wakeGroup.position.set(0, SHIP.WATER_Y + 0.1, 24.5);
   const wakeBars = [];
-  for (let i = 0; i < 14; i++) {
-    const w = 10 + i * 1.15;
+  for (let i = 0; i < 16; i++) {
+    const w = 16 + i * 1.45;
     const mat = new THREE.MeshBasicMaterial({
       color: '#e8fbff',
       transparent: true,
-      opacity: 0.55 - i * 0.032
+      opacity: 0.56 - i * 0.03
     });
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 1.3), mat);
-    bar.position.z = i * 2.1;
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, 1.5), mat);
+    bar.position.z = i * 2.4;
     wakeGroup.add(bar);
     wakeBars.push(bar);
   }
@@ -138,10 +138,10 @@ export function createOceanEnvironment(scene) {
 
       // Scroll foam wake
       wakeBars.forEach((bar, i) => {
-        const shift = ((time * 7 + i * 2.1) % 29.4);
+        const shift = ((time * 8 + i * 2.4) % 38.4);
         bar.position.z = shift;
-        bar.scale.x = 0.8 + (shift / 29.4) * 1.25;
-        bar.material.opacity = Math.max(0, 0.58 * (1 - shift / 29.4));
+        bar.scale.x = 0.8 + (shift / 38.4) * 1.3;
+        bar.material.opacity = Math.max(0, 0.58 * (1 - shift / 38.4));
       });
 
       // Drift clouds

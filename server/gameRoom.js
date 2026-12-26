@@ -445,7 +445,7 @@ export class GameRoom {
     if (!bot.alive) return;
 
     const hw = getShipHalfWidthAtZ(bot.z);
-    if (Math.abs(bot.x) > hw - 1.9 || bot.z > SHIP.MAX_Z - 2.0 || bot.z < -11.5) {
+    if (Math.abs(bot.x) > hw - 2.3 || bot.z > SHIP.MAX_Z - 2.4 || bot.z < -17.0) {
       const d = Math.hypot(-bot.x, 1.0 - bot.z) || 1;
       bot.input.moveX = -bot.x / d;
       bot.input.moveZ = (1.0 - bot.z) / d;
@@ -676,10 +676,10 @@ export class GameRoom {
         p.vz *= Math.pow(0.28, dt);
       }
 
-      // Storm wave sliding force (shielded animals resist half the slide!)
+      // Storm wave sliding force (Lower Deck 0层底舱 & Tier 3 sheltered + Shield halves slide!)
       if (this.waveIntensity > 0.08) {
         const shieldMult = p.shield ? 0.45 : 1.0;
-        const deckMult = p.y >= 4.2 ? 0.75 : 1.0; // Higher decks slightly safer from deck wash!
+        const deckMult = p.y < -1.4 ? 0.45 : (p.y >= 4.9 ? 0.72 : 1.0);
         p.vx += this.waveDirX * this.waveIntensity * PHYSICS.WAVE_SLIDE_FORCE * shieldMult * deckMult * dt;
         p.vz += this.waveDirZ * this.waveIntensity * PHYSICS.WAVE_SLIDE_FORCE * shieldMult * deckMult * dt;
       }
@@ -788,7 +788,7 @@ export class GameRoom {
       const hw = getShipHalfWidthAtZ(h.z) - h.r;
       if (Math.abs(h.x) > hw) { h.x = Math.sign(h.x) * hw; h.vx *= -0.95; }
       if (h.z > SHIP.MAX_Z - h.r) { h.z = SHIP.MAX_Z - h.r; h.vz *= -0.95; }
-      if (h.z < -10.5 + h.r) { h.z = -10.5 + h.r; h.vz *= -0.95; }
+      if (h.z < -16.5 + h.r) { h.z = -16.5 + h.r; h.vz *= -0.95; }
       h.y = (getSupportHeightAt(h.x, h.z, 0.4, 0.5) ?? 0) + h.r * 0.85;
 
       for (const p of alivePlayers) {
