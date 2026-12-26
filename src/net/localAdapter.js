@@ -76,11 +76,11 @@ export function createLocalRoomAdapter({ onState, onEvent }) {
         case 'input':
           if (room) room.setInput(localId, arg1 || {});
           break;
-        case 'action_loot':
-          if (room) room.attemptLoot(localId);
+        case 'action_interact':
+          if (room) room.attemptInteract(localId);
           break;
-        case 'use_item':
-          if (room) room.useItem(localId, arg1);
+        case 'action_kick':
+          if (room) room.attemptKickNearby(localId);
           break;
         case 'emote':
           if (room) room.triggerEmote(localId, arg1);

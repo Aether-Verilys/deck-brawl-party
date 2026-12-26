@@ -2,71 +2,48 @@ import * as THREE from 'three';
 import { createOceanEnvironment } from '../scene/ocean.js';
 import { createCruiseShip } from '../scene/ship.js';
 import { createCharacterMesh } from '../scene/character.js';
-import { ITEMS } from '../../shared/constants.js';
+import { SHIP } from '../../shared/constants.js';
 
-function makeBeachBallMesh(radius) {
-  const c = document.createElement('canvas');
-  c.width = 128; c.height = 64;
-  const ctx = c.getContext('2d');
-  const colors = ['#ff5a5f', '#ffffff', '#ffd166', '#2ec4b6', '#ffffff', '#4cc9f0'];
-  const w = 128 / colors.length;
-  colors.forEach((col, i) => { ctx.fillStyle = col; ctx.fillRect(i * w, 0, w + 1, 64); });
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 18, 14),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.3 })
-  );
-  mesh.castShadow = true;
-  return mesh;
-}
-
-function makeSwimRingMesh(radius) {
+function createJewelMesh(value) {
   const g = new THREE.Group();
+  const col = value >= 15 ? '#ffd166' : (value >= 12 ? '#f472b6' : '#a855f7');
+  const gem = new THREE.Mesh(
+    new THREE.OctahedronGeometry(value >= 12 ? 0.56 : 0.44),
+    new THREE.MeshStandardMaterial({
+      color: col, emissive: col, emissiveIntensity: 0.55, roughness: 0.12, metalness: 0.6
+    })
+  );
+  gem.position.y = 0.85;
+  g.add(gem);
   const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(radius * 0.72, radius * 0.32, 12, 22),
-    new THREE.MeshStandardMaterial({ color: '#ff5a5f', roughness: 0.25 })
-  );
-  ring.rotation.x = Math.PI / 2;
-  ring.castShadow = true;
-  g.add(ring);
-  const stripe = new THREE.Mesh(
-    new THREE.TorusGeometry(radius * 0.72, radius * 0.33, 10, 8, Math.PI / 2.2),
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.3 })
-  );
-  stripe.rotation.x = Math.PI / 2;
-  const stripe2 = stripe.clone(); stripe2.rotation.z = Math.PI;
-  g.add(stripe, stripe2);
-  return g;
-}
-
-function createCrateMesh(itemId) {
-  const item = ITEMS[itemId] || ITEMS.water;
-  const g = new THREE.Group();
-  const box = new THREE.Mesh(
-    new THREE.BoxGeometry(0.95, 0.9, 0.95),
-    new THREE.MeshStandardMaterial({ color: '#d49a5d', roughness: 0.7 })
-  );
-  box.position.y = 0.45;
-  box.castShadow = true;
-  g.add(box);
-
-  const ribbon = new THREE.Mesh(
-    new THREE.BoxGeometry(1.02, 0.24, 1.02),
-    new THREE.MeshStandardMaterial({ color: item.color, emissive: item.color, emissiveIntensity: 0.45, roughness: 0.3 })
-  );
-  ribbon.position.y = 0.48;
-  g.add(ribbon);
-
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.68, 0.9, 20),
-    new THREE.MeshBasicMaterial({ color: item.color, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    new THREE.RingGeometry(0.48, 0.72, 20),
+    new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.06;
   g.add(ring);
+  g.userData = { gem, ring };
+  return g;
+}
 
-  g.userData = { ring, box };
+function createBallastMesh() {
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(
+    new THREE.BoxGeometry(1.55, 1.15, 1.55),
+    new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.65, roughness: 0.35 })
+  );
+  box.position.y = 0.58;
+  box.castShadow = true;
+  box.receiveShadow = true;
+  g.add(box);
+
+  // Bright yellow caution stripe band so players immediately recognize pushable heavy weights!
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(1.62, 0.24, 1.62),
+    new THREE.MeshStandardMaterial({ color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.35, roughness: 0.4 })
+  );
+  stripe.position.y = 0.6;
+  g.add(stripe);
   return g;
 }
 
@@ -113,8 +90,9 @@ export class GameClient {
     this.deckObjects = this.ship.group;
 
     this.characterMeshes = new Map();
-    this.crateMeshes = new Map();
-    this.hazardMeshes = new Map();
+    this.swimRipples = new Map();
+    this.jewelMeshes = new Map();
+    this.ballastMeshes = new Map();
     this.particles = [];
     this.shockwaves = [];
 
@@ -123,7 +101,7 @@ export class GameClient {
 
     this.camYaw = 0;
     this.camPitch = 0.48;
-    this.camDist = 13.8;
+    this.camDist = 14.2;
     this.camTarget = new THREE.Vector3(0, 1.5, 1.5);
     this.shakeTime = 0;
     this.shakePower = 0;
@@ -142,22 +120,19 @@ export class GameClient {
 
   bindCameraControls() {
     this.canvas.addEventListener('pointerdown', (e) => {
-      this.isDragging = true;
-      this.lastMouseX = e.clientX;
-      this.lastMouseY = e.clientY;
+      this.isDragging = true; this.lastMouseX = e.clientX; this.lastMouseY = e.clientY;
     });
     window.addEventListener('pointermove', (e) => {
       if (!this.isDragging) return;
       const dx = e.clientX - this.lastMouseX;
       const dy = e.clientY - this.lastMouseY;
-      this.lastMouseX = e.clientX;
-      this.lastMouseY = e.clientY;
+      this.lastMouseX = e.clientX; this.lastMouseY = e.clientY;
       this.camYaw -= dx * 0.007;
       this.camPitch = Math.max(0.22, Math.min(1.05, this.camPitch + dy * 0.005));
     });
     window.addEventListener('pointerup', () => { this.isDragging = false; });
     this.canvas.addEventListener('wheel', (e) => {
-      this.camDist = Math.max(7.2, Math.min(22.0, this.camDist + e.deltaY * 0.008));
+      this.camDist = Math.max(7.2, Math.min(24.0, this.camDist + e.deltaY * 0.008));
     }, { passive: true });
   }
 
@@ -199,77 +174,90 @@ export class GameClient {
       entry.data = p;
       entry.targetPos.set(p.x, p.y, p.z);
       entry.targetYaw = p.yaw;
-      entry.root.visible = p.alive;
-      entry.shieldBubble.visible = Boolean(p.shield && p.alive);
+      entry.root.visible = p.life !== 'drowned';
       entry.setEnemyMate(isRival);
       entry.setEmote(p.emote || null);
+
+      // Pulsing splash ripple under SWIMMING animals so everyone spots who needs saving / kicking!
+      let ripple = this.swimRipples.get(p.id);
+      if (p.life === 'swimming') {
+        if (!ripple) {
+          ripple = new THREE.Mesh(
+            new THREE.RingGeometry(0.65, 1.05, 22),
+            new THREE.MeshBasicMaterial({ color: '#e0f7ff', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+          );
+          ripple.rotation.x = -Math.PI / 2;
+          this.scene.add(ripple);
+          this.swimRipples.set(p.id, ripple);
+        }
+        ripple.visible = true;
+        ripple.position.set(p.x, (state.waterY ?? SHIP.BASE_WATER_Y) + 0.14, p.z);
+      } else if (ripple) {
+        ripple.visible = false;
+      }
     }
     for (const [id, entry] of this.characterMeshes.entries()) {
       if (!seen.has(id)) {
         this.deckObjects.remove(entry.root);
         this.characterMeshes.delete(id);
+        const rip = this.swimRipples.get(id);
+        if (rip) { this.scene.remove(rip); this.swimRipples.delete(id); }
       }
     }
 
-    // Supply crates
-    const seenCrates = new Set();
-    for (const c of state.crates || []) {
-      seenCrates.add(c.id);
-      let mesh = this.crateMeshes.get(c.id);
+    // Gleaming Jewels
+    const seenJ = new Set();
+    for (const j of state.jewels || []) {
+      seenJ.add(j.id);
+      let mesh = this.jewelMeshes.get(j.id);
       if (!mesh) {
-        mesh = createCrateMesh(c.itemId);
+        mesh = createJewelMesh(j.value);
         this.deckObjects.add(mesh);
-        this.crateMeshes.set(c.id, mesh);
+        this.jewelMeshes.set(j.id, mesh);
       }
-      mesh.position.set(c.x, c.y, c.z);
+      mesh.position.set(j.x, j.y, j.z);
     }
-    for (const [id, mesh] of this.crateMeshes.entries()) {
-      if (!seenCrates.has(id)) {
-        this.deckObjects.remove(mesh);
-        this.crateMeshes.delete(id);
-      }
+    for (const [id, mesh] of this.jewelMeshes.entries()) {
+      if (!seenJ.has(id)) { this.deckObjects.remove(mesh); this.jewelMeshes.delete(id); }
     }
 
-    // Hazards
-    const seenHaz = new Set();
-    for (const h of state.hazards || []) {
-      seenHaz.add(h.id);
-      let mesh = this.hazardMeshes.get(h.id);
+    // Heavy Ballast Crates
+    const seenB = new Set();
+    for (const bl of state.ballast || []) {
+      seenB.add(bl.id);
+      let mesh = this.ballastMeshes.get(bl.id);
       if (!mesh) {
-        mesh = h.kind === 'beachball' ? makeBeachBallMesh(h.r) : makeSwimRingMesh(h.r);
+        mesh = createBallastMesh();
         this.deckObjects.add(mesh);
-        this.hazardMeshes.set(h.id, mesh);
+        this.ballastMeshes.set(bl.id, mesh);
       }
-      mesh.position.set(h.x, h.y, h.z);
-      mesh.rotation.y += 0.04;
-      if (h.kind === 'beachball') mesh.rotation.x += 0.05;
+      mesh.position.lerp(new THREE.Vector3(bl.x, bl.y, bl.z), 0.35);
     }
-    for (const [id, mesh] of this.hazardMeshes.entries()) {
-      if (!seenHaz.has(id)) {
-        this.deckObjects.remove(mesh);
-        this.hazardMeshes.delete(id);
-      }
+    for (const [id, mesh] of this.ballastMeshes.entries()) {
+      if (!seenB.has(id)) { this.deckObjects.remove(mesh); this.ballastMeshes.delete(id); }
     }
   }
 
   clearEntities() {
     for (const e of this.characterMeshes.values()) this.deckObjects.remove(e.root);
     this.characterMeshes.clear();
-    for (const m of this.crateMeshes.values()) this.deckObjects.remove(m);
-    this.crateMeshes.clear();
-    for (const m of this.hazardMeshes.values()) this.deckObjects.remove(m);
-    this.hazardMeshes.clear();
+    for (const r of this.swimRipples.values()) this.scene.remove(r);
+    this.swimRipples.clear();
+    for (const m of this.jewelMeshes.values()) this.deckObjects.remove(m);
+    this.jewelMeshes.clear();
+    for (const m of this.ballastMeshes.values()) this.deckObjects.remove(m);
+    this.ballastMeshes.clear();
     this.latestState = null;
   }
 
-  spawnSplash(x, z) {
+  spawnSplash(x, z, y = SHIP.BASE_WATER_Y) {
     for (let i = 0; i < 16; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 2.5 + Math.random() * 4.5;
       this.addParticle(
-        new THREE.Vector3(x, -5.6, z),
-        new THREE.Vector3(Math.cos(a) * spd, 5.0 + Math.random() * 4.5, Math.sin(a) * spd),
-        '#e0f7ff', 0.28 + Math.random() * 0.18, 0.75, this.scene
+        new THREE.Vector3(x, y + 0.3, z),
+        new THREE.Vector3(Math.cos(a) * spd, 4.5 + Math.random() * 4.5, Math.sin(a) * spd),
+        '#e0f7ff', 0.28 + Math.random() * 0.16, 0.75, this.scene
       );
     }
     this.shake(0.25, 0.16);
@@ -342,28 +330,33 @@ export class GameClient {
     const st = this.latestState;
     const roll = st ? st.shipRoll : 0;
     const pitch = st ? st.shipPitch : 0;
-    const waveInt = st ? st.waveIntensity : 0;
-    const wid = st?.weather?.id || 'calm';
+    const waterY = st ? (st.waterY ?? SHIP.BASE_WATER_Y) : SHIP.BASE_WATER_Y;
+    const actNum = st?.act?.act ?? 1;
 
-    // Dynamic Lifeboat Weather Lighting!
-    let targetSun = 2.0, targetHemi = 1.15, targetFogD = 0.005, targetFogCol = '#c8efff';
-    if (wid === 'storm') { targetSun = 0.58; targetHemi = 0.55; targetFogD = 0.014; targetFogCol = '#334155'; }
-    else if (wid === 'wave') { targetSun = 1.15; targetHemi = 0.9; targetFogD = 0.008; targetFogCol = '#94a3b8'; }
-    else if (wid === 'sun') { targetSun = 2.7; targetHemi = 1.3; targetFogD = 0.004; targetFogCol = '#fde68a'; }
+    // Dramatic lighting shift from sunny Act 1 -> tense stormy Act 3!
+    const targetSun = actNum === 3 ? 0.92 : (actNum === 2 ? 1.45 : 2.0);
+    const targetHemi = actNum === 3 ? 0.72 : 1.15;
+    const targetFogD = actNum === 3 ? 0.0095 : 0.005;
+    const targetFogCol = actNum === 3 ? '#475569' : (actNum === 2 ? '#93c5fd' : '#c8efff');
+    this.sunLight.intensity += (targetSun - this.sunLight.intensity) * Math.min(1, dt * 2);
+    this.hemiLight.intensity += (targetHemi - this.hemiLight.intensity) * Math.min(1, dt * 2);
+    this.fog.density += (targetFogD - this.fog.density) * Math.min(1, dt * 2);
+    this.fog.color.lerp(new THREE.Color(targetFogCol), Math.min(1, dt * 2));
 
-    this.sunLight.intensity += (targetSun - this.sunLight.intensity) * Math.min(1, dt * 3);
-    this.hemiLight.intensity += (targetHemi - this.hemiLight.intensity) * Math.min(1, dt * 3);
-    this.fog.density += (targetFogD - this.fog.density) * Math.min(1, dt * 3);
-    this.fog.color.lerp(new THREE.Color(targetFogCol), Math.min(1, dt * 3));
-
-    this.ocean.update(time, waveInt);
+    this.ocean.update(time, actNum === 3 ? 0.75 : (actNum === 2 ? 0.4 : 0.15), waterY);
     const localMeshForCutaway = this.localPlayerId ? this.characterMeshes.get(this.localPlayerId) : null;
-    this.ship.update(time, roll, pitch, localMeshForCutaway?.data?.y ?? 0);
+    this.ship.update(time, roll, pitch, localMeshForCutaway?.data?.y ?? 0, waterY);
 
-    for (const mesh of this.crateMeshes.values()) {
-      mesh.userData.box.rotation.y = time * 1.4;
-      mesh.userData.box.position.y = 0.45 + Math.sin(time * 3.2) * 0.08;
-      mesh.userData.ring.scale.setScalar(1 + Math.sin(time * 4.2) * 0.1);
+    for (const mesh of this.jewelMeshes.values()) {
+      mesh.userData.gem.rotation.y = time * 2.5;
+      mesh.userData.gem.position.y = 0.85 + Math.sin(time * 3.8) * 0.15;
+      mesh.userData.ring.scale.setScalar(1 + Math.sin(time * 4.4) * 0.12);
+    }
+
+    for (const rip of this.swimRipples.values()) {
+      if (!rip.visible) continue;
+      const s = 1 + Math.sin(time * 7.5) * 0.22;
+      rip.scale.setScalar(s);
     }
 
     for (const [id, entry] of this.characterMeshes.entries()) {
@@ -374,15 +367,24 @@ export class GameClient {
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       entry.root.rotation.y += diff * Math.min(1, dt * 14);
-      const speed = Math.hypot(p.vx || 0, p.vz || 0);
-      if (speed > 0.6 && p.grounded) {
-        const w = Math.sin(time * 14 + id.length);
-        entry.armL.rotation.x = w * 0.9; entry.armR.rotation.x = -w * 0.9;
-        entry.footL.position.z = 0.06 + w * 0.18; entry.footR.position.z = 0.06 - w * 0.18;
-        entry.bodyPivot.position.y = Math.abs(w) * 0.13;
+
+      if (p.life === 'swimming') {
+        // Frantic swimming flail!
+        const flail = Math.sin(time * 18 + id.length);
+        entry.bodyPivot.position.y = -0.25 + flail * 0.14;
+        entry.armL.rotation.x = flail * 1.4;
+        entry.armR.rotation.x = -flail * 1.4;
       } else {
-        entry.armL.rotation.x *= 0.85; entry.armR.rotation.x *= 0.85;
-        entry.bodyPivot.position.y = Math.sin(time * 3.2 + id.length) * 0.04;
+        const speed = Math.hypot(p.vx || 0, p.vz || 0);
+        if (speed > 0.6 && p.grounded) {
+          const w = Math.sin(time * 14 + id.length);
+          entry.armL.rotation.x = w * 0.9; entry.armR.rotation.x = -w * 0.9;
+          entry.footL.position.z = 0.06 + w * 0.18; entry.footR.position.z = 0.06 - w * 0.18;
+          entry.bodyPivot.position.y = Math.abs(w) * 0.13;
+        } else {
+          entry.armL.rotation.x *= 0.85; entry.armR.rotation.x *= 0.85;
+          entry.bodyPivot.position.y = Math.sin(time * 3.2 + id.length) * 0.04;
+        }
       }
       if (p.dashing) { entry.bodyPivot.rotation.x = 0.35; entry.bodyPivot.scale.set(0.92, 0.94, 1.14); }
       else if (p.stunned) { entry.bodyPivot.rotation.x = -0.25; entry.bodyPivot.rotation.z = Math.sin(time * 28) * 0.2; }
@@ -404,7 +406,7 @@ export class GameClient {
     const inMatch = st && (st.state === 'playing' || st.state === 'secret_reveal');
     const localEntry = this.localPlayerId ? this.characterMeshes.get(this.localPlayerId) : null;
 
-    if (inMatch && localEntry && localEntry.data?.alive) {
+    if (inMatch && localEntry && localEntry.data?.life !== 'drowned') {
       const tp = localEntry.root.position;
       this.camTarget.lerp(new THREE.Vector3(tp.x, tp.y + 1.4, tp.z), Math.min(1, dt * 8));
       const dx = this.camTarget.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * this.camDist;

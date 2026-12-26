@@ -138,14 +138,14 @@ io.on('connection', (socket) => {
     if (room) room.setInput(socket.id, input || {});
   });
 
-  socket.on('action_loot', () => {
+  socket.on('action_interact', () => {
     const room = rooms.get(socketRoom.get(socket.id));
-    if (room) room.attemptLoot(socket.id);
+    if (room) room.attemptInteract(socket.id);
   });
 
-  socket.on('use_item', (slot) => {
+  socket.on('action_kick', () => {
     const room = rooms.get(socketRoom.get(socket.id));
-    if (room) room.useItem(socket.id, slot);
+    if (room) room.attemptKickNearby(socket.id);
   });
 
   socket.on('emote', (emoteId) => {

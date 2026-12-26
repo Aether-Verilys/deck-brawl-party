@@ -2,7 +2,7 @@ import { io } from 'socket.io-client';
 import { GameClient } from './engine/gameClient.js';
 import { createLocalRoomAdapter } from './net/localAdapter.js';
 import { sound } from './audio.js';
-import { ANIMALS, ITEMS, PLAYER_COLORS, HAT_STYLES, PHYSICS } from '../shared/constants.js';
+import { ANIMALS, PLAYER_COLORS, HAT_STYLES, PHYSICS } from '../shared/constants.js';
 
 const HAT_LABELS = { sailor: '水手帽', captain: '船长帽', bucket: '渔夫帽', visor: '遮阳帽', pirate: '海盗帽', crown_hat: '小皇冠' };
 const $ = (id) => document.getElementById(id);
@@ -10,7 +10,6 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('game-canvas');
 const client = new GameClient(canvas);
 
-// Allow pointing a static frontend (e.g. Vercel) at a dedicated Socket.IO backend via VITE_SERVER_URL or ?server=...
 const configuredServerUrl = (
   new URLSearchParams(window.location.search).get('server') ||
   import.meta.env.VITE_SERVER_URL ||
@@ -34,22 +33,19 @@ function getTransport() {
 function activateLocalMode(reasonText) {
   if (!usingLocalMode) {
     usingLocalMode = true;
-    localAdapter = createLocalRoomAdapter({
-      onState: handleState,
-      onEvent: handleServerEvent
-    });
+    localAdapter = createLocalRoomAdapter({ onState: handleState, onEvent: handleServerEvent });
   }
   if (!serverFailedNoticeShown) {
     serverFailedNoticeShown = true;
-    toast(reasonText || '🎮 当前为单机/AI模式（Vercel 不支持 WebSocket，多人联机请部署服务端并配置 VITE_SERVER_URL）', 4200);
+    toast(reasonText || '🎮 当前为单机/AI模式（可直接游玩！）', 3600);
   }
   return localAdapter;
 }
 
-const savedName = localStorage.getItem('lb_name') || `团子${Math.floor(Math.random() * 90 + 10)}`;
-let selectedAnimal = localStorage.getItem('lb_animal') || ANIMALS[0].id;
-let selectedColor = localStorage.getItem('lb_color') || PLAYER_COLORS[0];
-let selectedHat = localStorage.getItem('lb_hat') || HAT_STYLES[0];
+const savedName = localStorage.getItem('dsm_name') || `团子${Math.floor(Math.random() * 90 + 10)}`;
+let selectedAnimal = localStorage.getItem('dsm_animal') || ANIMALS[0].id;
+let selectedColor = localStorage.getItem('dsm_color') || PLAYER_COLORS[0];
+let selectedHat = localStorage.getItem('dsm_hat') || HAT_STYLES[0];
 let currentRoomCode = null;
 let myId = null;
 let latestState = null;
@@ -76,7 +72,7 @@ function renderPickers() {
     const chip = document.createElement('button');
     chip.className = 'animal-chip' + (a.id === selectedAnimal ? ' selected' : '');
     chip.textContent = `${a.icon} ${a.name}`;
-    chip.onclick = () => { selectedAnimal = a.id; localStorage.setItem('lb_animal', a.id); sound.play('click'); renderPickers(); };
+    chip.onclick = () => { selectedAnimal = a.id; localStorage.setItem('dsm_animal', a.id); sound.play('click'); renderPickers(); };
     ap.appendChild(chip);
   });
 
@@ -85,7 +81,7 @@ function renderPickers() {
     const sw = document.createElement('button');
     sw.className = 'swatch' + (col === selectedColor ? ' selected' : '');
     sw.style.background = col;
-    sw.onclick = () => { selectedColor = col; localStorage.setItem('lb_color', col); sound.play('click'); renderPickers(); };
+    sw.onclick = () => { selectedColor = col; localStorage.setItem('dsm_color', col); sound.play('click'); renderPickers(); };
     cp.appendChild(sw);
   });
 
@@ -94,7 +90,7 @@ function renderPickers() {
     const chip = document.createElement('button');
     chip.className = 'hat-chip' + (hat === selectedHat ? ' selected' : '');
     chip.textContent = HAT_LABELS[hat] || hat;
-    chip.onclick = () => { selectedHat = hat; localStorage.setItem('lb_hat', hat); sound.play('click'); renderPickers(); };
+    chip.onclick = () => { selectedHat = hat; localStorage.setItem('dsm_hat', hat); sound.play('click'); renderPickers(); };
     hp.appendChild(chip);
   });
 }
@@ -102,7 +98,7 @@ renderPickers();
 
 function getProfilePayload() {
   const name = $('input-name').value.trim() || '小动物';
-  localStorage.setItem('lb_name', name);
+  localStorage.setItem('dsm_name', name);
   return { name, animal: selectedAnimal, color: selectedColor, hat: selectedHat };
 }
 
@@ -121,32 +117,15 @@ function ensureTransportAndEmit(event, payload, cb) {
     socket.emit(event, payload, cb);
     return;
   }
-  // If we're on a static host (e.g. Vercel) or backend is unreachable, seamlessly play locally with AI!
-  const adapter = activateLocalMode('🎮 未检测到联机后端，已自动切换为单机/AI模式（可直接游玩！）');
+  const adapter = activateLocalMode('🎮 未检测到联机后端，已自动切换为单机/AI模式！');
   adapter.emit(event, payload, cb);
 }
 
-socket.on('connect', () => {
-  // If a real server connects before user starts a local room, prefer multiplayer!
-  if (!currentRoomCode) {
-    usingLocalMode = false;
-  }
-});
+socket.on('connect', () => { if (!currentRoomCode) usingLocalMode = false; });
+socket.on('connect_error', () => { if (!currentRoomCode) activateLocalMode('🎮 已自动启用单机/AI模式！'); });
 
-socket.on('connect_error', () => {
-  if (!currentRoomCode) {
-    activateLocalMode('🎮 当前托管环境不支持 WebSocket，已自动启用单机/AI模式！');
-  }
-});
-
-$('btn-quick').onclick = () => {
-  sound.ensure();
-  ensureTransportAndEmit('quick_play', getProfilePayload(), onJoined);
-};
-$('btn-create').onclick = () => {
-  sound.ensure();
-  ensureTransportAndEmit('create_room', getProfilePayload(), onJoined);
-};
+$('btn-quick').onclick = () => { sound.ensure(); ensureTransportAndEmit('quick_play', getProfilePayload(), onJoined); };
+$('btn-create').onclick = () => { sound.ensure(); ensureTransportAndEmit('create_room', getProfilePayload(), onJoined); };
 $('btn-join').onclick = () => {
   sound.ensure();
   const code = $('input-code').value.trim().toUpperCase();
@@ -173,13 +152,14 @@ function leaveRoom() {
 
 $('btn-leave').onclick = leaveRoom;
 $('hud-leave-btn').onclick = leaveRoom;
-
 $('btn-bot-minus').onclick = () => { if (latestState?.hostId === myId) getTransport().emit('update_settings', { botTargetCount: Math.max(3, latestState.botTargetCount - 1) }); };
 $('btn-bot-plus').onclick = () => { if (latestState?.hostId === myId) getTransport().emit('update_settings', { botTargetCount: Math.min(8, latestState.botTargetCount + 1) }); };
 $('btn-start').onclick = () => { sound.ensure(); getTransport().emit('start_game'); };
 $('btn-play-again').onclick = () => { $('overlay-gameover').classList.add('hidden'); getTransport().emit('start_game'); };
 $('btn-back-lobby').onclick = () => { $('overlay-gameover').classList.add('hidden'); getTransport().emit('return_lobby'); };
-$('skill-loot').onclick = () => getTransport().emit('action_loot');
+$('skill-interact').onclick = () => getTransport().emit('action_interact');
+$('skill-kick').onclick = () => getTransport().emit('action_kick');
+document.querySelectorAll('.emote-btn').forEach((btn) => { btn.onclick = () => getTransport().emit('emote', Number(btn.dataset.emote)); });
 
 function handleState(state) {
   if (!currentRoomCode) return;
@@ -222,45 +202,50 @@ function handleState(state) {
   }
 
   showScreen('hud');
-  $('hud-day-pill').textContent = `第 ${state.dayNum} 天`;
+  $('hud-act-pill').textContent = state.act?.name || '第一幕';
   $('hud-timer').textContent = Math.ceil(state.voyageTimeLeft);
 
-  const w = state.weather || { id: 'calm', icon: '☀️', name: '风平浪静', desc: '' };
-  const wb = $('weather-banner');
-  wb.className = `weather-banner ${w.id}`;
-  wb.textContent = `${w.icon} ${w.name} · ${w.desc}`;
+  // Live Ship Balance Tilt Needle (-1 -> 5%, 0 -> 50%, +1 -> 95%)
+  const pct = Math.max(5, Math.min(95, 50 + (state.rollTorque || 0) * 45));
+  $('tilt-needle').style.left = `${pct}%`;
 
   if (me) {
     $('hud-deck-pill').textContent = `📍 ${me.deckLabel}`;
-    $('hp-text').textContent = `${me.hp}/100`;
-    $('hp-bar-fill').style.width = `${me.hp}%`;
-    $('shield-pill').classList.toggle('hidden', !me.shield);
-    $('mini-ally').textContent = me.ally ? `${me.ally.name}${me.ally.alive ? '' : ' (落水)'}` : '---';
-    $('mini-rival').textContent = me.rival ? `${me.rival.name}${me.rival.alive ? '' : ' (已出局✅)'}` : '---';
-    $('skill-loot').classList.toggle('highlight', Boolean(me.nearCrateId && me.alive));
+    $('mini-ally').textContent = me.ally ? `${me.ally.name}${me.ally.life === 'drowned' ? ' (溺亡)' : (me.ally.life === 'swimming' ? ' (落海🆘)' : '')}` : '---';
+    $('mini-rival').textContent = me.rival ? `${me.rival.name}${me.rival.life === 'drowned' ? ' (已出局✅)' : (me.rival.life === 'swimming' ? ' (落海快踹!)' : '')}` : '---';
+    $('mini-jewels').textContent = `${me.jewels} 颗 (+${me.jewelScore}分)`;
 
-    const slotsEl = $('inv-slots');
-    slotsEl.innerHTML = '';
-    if (!me.inventory || me.inventory.length === 0) {
-      slotsEl.innerHTML = '<span style="font-size:11.5px;opacity:0.6">空</span>';
+    // Swimming Oxygen Panic Bar
+    if (me.life === 'swimming') {
+      $('swim-alert').classList.remove('hidden');
+      $('swim-text').textContent = me.nearLadder
+        ? `🪜 已到绿色上船口！快按 [E] 或 [空格] 爬回甲板！（${me.oxygen.toFixed(1)}s）`
+        : `🫧 溺水倒计时 ${me.oxygen.toFixed(1)}s！快游向发光的绿色「上船口」！`;
+      $('oxygen-fill').style.width = `${Math.max(0, Math.min(100, (me.oxygen / PHYSICS.SWIM_OXYGEN_SEC) * 100))}%`;
     } else {
-      me.inventory.forEach((itemId, idx) => {
-        const it = ITEMS[itemId];
-        if (!it) return;
-        const btn = document.createElement('button');
-        btn.className = 'inv-slot' + (itemId === 'jewel' ? ' passive' : '');
-        btn.title = it.desc;
-        btn.textContent = `${idx + 1}:${it.icon}${it.name}`;
-        btn.onclick = () => getTransport().emit('use_item', idx);
-        slotsEl.appendChild(btn);
-      });
+      $('swim-alert').classList.add('hidden');
+    }
+
+    // Save / Kick Context Prompt
+    if (me.life === 'alive' && me.saveTargetName) {
+      $('context-prompt').classList.remove('hidden');
+      $('context-text').textContent = `发现落海的 ${me.saveTargetName}！ [E] 扶一把 (+6分·会暴露)  /  [K] 踹下去! (-2.6s氧气)`;
+      $('skill-interact').classList.add('highlight');
+      $('skill-kick').classList.add('danger');
+      $('interact-label').textContent = `扶 ${me.saveTargetName}`;
+    } else {
+      $('context-prompt').classList.add('hidden');
+      $('skill-interact').classList.toggle('highlight', Boolean(me.nearLadder));
+      $('skill-kick').classList.remove('danger');
+      $('interact-label').textContent = me.nearLadder ? '爬上船口!' : '扶人/爬梯';
     }
   }
 
   // Roster
   $('hud-scores').innerHTML = state.players.slice(0, 6).map((p) => {
     const aMeta = ANIMALS.find(a => a.id === p.animal);
-    return `<span class="hud-score-item ${p.alive ? '' : 'out'}">${aMeta ? aMeta.icon : '🐾'} ${p.name}${p.shield ? '🛡️' : ''}</span>`;
+    const cls = p.life === 'drowned' ? 'drowned' : (p.life === 'swimming' ? 'swimming' : '');
+    return `<span class="hud-score-item ${cls}">${aMeta ? aMeta.icon : '🐾'} ${p.name}${p.life === 'swimming' ? '🆘' : ''}</span>`;
   }).join('');
 
   // Secret reveal
@@ -279,7 +264,7 @@ function handleState(state) {
     $('skill-bump-cd').style.transform = `scaleY(${Math.min(1, meFull.bumpCd / PHYSICS.BUMP_COOLDOWN)})`;
   }
 
-  // Lifeboat Settlement Table
+  // Final Scoreboard
   if (state.state === 'game_over') {
     $('overlay-gameover').classList.remove('hidden');
     const results = state.finalResults || [];
@@ -290,9 +275,10 @@ function handleState(state) {
       const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
       return `
         <div class="score-row">
-          <span>${medal} ${aMeta ? aMeta.icon : '🐾'} ${r.name}${r.alive ? '' : '(落水)'}</span>
-          <span>❤️好友 ${r.allyName} ${r.allyAlive ? '+30' : '+0'}</span>
-          <span>🗡️仇敌 ${r.rivalName} ${r.rivalOut ? '+30' : '+0'}</span>
+          <span>${medal} ${aMeta ? aMeta.icon : '🐾'} ${r.name}${r.survived ? '' : '(溺亡)'}</span>
+          <span>❤️${r.allyName}${r.allyAlive ? '+30' : '+0'}</span>
+          <span>🗡️${r.rivalName}${r.rivalDrowned ? '+30' : '+0'}</span>
+          <span>💎${r.jewels} 😇${r.saves} 😈${r.kicks}</span>
           <span class="score-pts">${r.total}分</span>
         </div>
       `;
@@ -306,10 +292,10 @@ function handleState(state) {
 
 function handleServerEvent({ type, payload }) {
   if (type === 'sfx') sound.play(payload.name);
-  else if (type === 'toast') toast(payload.text, 2400);
+  else if (type === 'toast') toast(payload.text, 2600);
   else if (type === 'splash') {
-    client.spawnSplash(payload.x, payload.z);
-    if (payload.name) toast(`💦 ${payload.name} 坠入大海啦！`, 1800);
+    client.spawnSplash(payload.x, payload.z, payload.y);
+    if (payload.name) toast(`💦 ${payload.name} 落海挣扎中！快去绿色上船口！`, 2200);
   } else if (type === 'hit') client.spawnHitSparks(payload.x, payload.y, payload.z);
   else if (type === 'dash') client.spawnDashPuff(payload.x, payload.y, payload.z);
   else if (type === 'bump') client.spawnBumpRing(payload.x, payload.y, payload.z);
@@ -328,11 +314,13 @@ window.addEventListener('keydown', (e) => {
   keys.add(code);
   if (code === 'Space') { e.preventDefault(); pendingJump = true; }
   if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyJ') pendingDash = true;
-  if (code === 'KeyF' || code === 'KeyK') pendingBump = true;
-  if (code === 'KeyE') getTransport().emit('action_loot');
-  if (code === 'Digit1') getTransport().emit('use_item', 0);
-  if (code === 'Digit2') getTransport().emit('use_item', 1);
-  if (code === 'Digit3') getTransport().emit('use_item', 2);
+  if (code === 'KeyF') pendingBump = true;
+  if (code === 'KeyE') getTransport().emit('action_interact');
+  if (code === 'KeyK') getTransport().emit('action_kick');
+  if (code === 'Digit1') getTransport().emit('emote', 1);
+  if (code === 'Digit2') getTransport().emit('emote', 2);
+  if (code === 'Digit3') getTransport().emit('emote', 3);
+  if (code === 'Digit4') getTransport().emit('emote', 4);
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 

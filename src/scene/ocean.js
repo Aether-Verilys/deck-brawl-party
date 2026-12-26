@@ -45,16 +45,18 @@ export function createOceanEnvironment(scene) {
     emissiveIntensity: 0.25,
     roughness: 0.22,
     metalness: 0.12,
-    flatShading: true
+    flatShading: true,
+    transparent: true,
+    opacity: 0.8
   });
   const ocean = new THREE.Mesh(oceanGeo, oceanMat);
-  ocean.position.y = SHIP.WATER_Y - 0.15;
+  ocean.position.y = SHIP.BASE_WATER_Y - 0.15;
   ocean.receiveShadow = true;
   group.add(ocean);
 
   // Ship foam wake trail behind stern (scaled for grand 4-tier cruise ship!)
   const wakeGroup = new THREE.Group();
-  wakeGroup.position.set(0, SHIP.WATER_Y + 0.1, 24.5);
+  wakeGroup.position.set(0, SHIP.BASE_WATER_Y + 0.1, 24.5);
   const wakeBars = [];
   for (let i = 0; i < 16; i++) {
     const w = 16 + i * 1.45;
@@ -123,7 +125,9 @@ export function createOceanEnvironment(scene) {
   scene.add(group);
 
   return {
-    update(time, waveIntensity = 0) {
+    update(time, waveIntensity = 0, waterLevel = SHIP.BASE_WATER_Y) {
+      ocean.position.y = waterLevel - 0.15;
+      wakeGroup.position.y = waterLevel + 0.08;
       const amp = 0.55 + waveIntensity * 0.9;
       for (let i = 0; i < posAttr.count; i++) {
         const x = posAttr.getX(i);

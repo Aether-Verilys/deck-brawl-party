@@ -1,10 +1,10 @@
 import {
   SHIP,
   PHYSICS,
-  ITEMS,
-  ITEM_POOL,
-  WEATHER_CARDS,
-  CRATE_SPOTS,
+  BOARDING_LADDERS,
+  JEWEL_SPOTS,
+  INITIAL_BALLAST,
+  FLOOD_ACTS,
   SCORING,
   ANIMALS,
   ANIMAL_IDS,
@@ -12,7 +12,6 @@ import {
   HAT_STYLES,
   SPAWN_POINTS,
   EMOTES,
-  isInPool,
   getSupportHeightAt,
   getDeckLabel,
   getShipHalfWidthAtZ
@@ -34,24 +33,21 @@ function shuffle(arr) {
 function makePlayer({ id, name, animal, color, hat, isBot, spawnIndex }) {
   const sp = SPAWN_POINTS[spawnIndex % SPAWN_POINTS.length];
   return {
-    id,
-    name,
-    animal,
-    color,
-    hat,
-    isBot,
+    id, name, animal, color, hat, isBot,
     x: sp.x, y: sp.y, z: sp.z,
     vx: 0, vy: 0, vz: 0,
     yaw: Math.atan2(-sp.x, -sp.z),
     grounded: true,
-    alive: true,
-    hp: 100,
-    shield: false,
-    // Iconic Lifeboat (骇浪求生桌游) secret identity cards!
+    // Life state: 'alive' | 'swimming' | 'drowned'
+    life: 'alive',
+    oxygen: PHYSICS.SWIM_OXYGEN_SEC,
+    // Secret Lifeboat identity cards
     allyId: null,
     rivalId: null,
-    inventory: [], // array of item IDs (max 3)
-    knockouts: 0,
+    jewels: 0,
+    jewelScore: 0,
+    saves: 0,
+    kicks: 0,
     dashTimer: 0,
     dashCooldown: 0,
     bumpCooldown: 0,
@@ -59,11 +55,11 @@ function makePlayer({ id, name, animal, color, hat, isBot, spawnIndex }) {
     invulnTimer: 0,
     lastHitBy: null,
     lastHitTime: 0,
-    deathReason: '',
     emote: null,
     emoteTimer: 0,
-    input: { moveX: 0, moveZ: 0, jump: false, dash: false, bump: false },
-    botBrain: { targetX: sp.x, targetZ: sp.z, timer: 0 }
+    clueText: null,
+    clueTimer: 0,
+    input: { moveX: 0, moveZ: 0, jump: false, dash: false, bump: false }
   };
 }
 
@@ -76,24 +72,24 @@ export class GameRoom {
     this.state = 'lobby'; // 'lobby' | 'secret_reveal' | 'playing' | 'game_over'
     this.botTargetCount = 6;
     this.time = 0;
+    this.elapsed = 0;
     this.phaseTimer = 0;
     this.voyageTimeLeft = PHYSICS.VOYAGE_DURATION;
 
-    // Weather Deck (Lifeboat Navigation/Weather cards!)
-    this.weather = WEATHER_CARDS[0];
-    this.weatherTimeLeft = 12;
+    // System 1: Rising Flood Water
+    this.waterY = SHIP.BASE_WATER_Y;
+    this.currentAct = FLOOD_ACTS[0];
+
+    // System 2: Real Center-of-Mass Ship Tilt
     this.shipRoll = 0;
     this.shipPitch = 0;
-    this.waveIntensity = 0;
-    this.waveDirX = 1;
-    this.waveDirZ = 0;
-    this.dayNum = 1;
+    this.rollTorque = 0;
+    this.pitchTorque = 0;
 
     this.players = new Map();
-    this.crates = []; // [{ id, itemId, x, y, z }]
-    this.hazards = [];
-    this.nextCrateId = 1;
-    this.nextHazardId = 1;
+    this.jewels = []; // [{ id, x, y, z, value }]
+    this.ballast = []; // [{ id, x, y, z, vx, vz, mass }]
+    this.nextJewelId = 1;
     this.finalResults = [];
     this.lastActivity = Date.now();
   }
@@ -150,11 +146,9 @@ export class GameRoom {
 
     const desiredTotal = clamp(Math.max(humans.length, this.botTargetCount), humans.length, 8);
     const bots = [...this.players.values()].filter(p => p.isBot);
-
     while (humans.length + bots.length > desiredTotal && bots.length > 0) {
       this.players.delete(bots.pop().id);
     }
-
     while (humans.length + bots.length < desiredTotal) {
       const idx = bots.length + humans.length;
       const usedAnimals = new Set([...this.players.values()].map(p => p.animal));
@@ -164,8 +158,7 @@ export class GameRoom {
       const aMeta = ANIMALS.find(a => a.id === animal);
       const botId = `bot_${this.code}_${Math.random().toString(36).slice(2, 7)}`;
       const bot = makePlayer({
-        id: botId,
-        name: aMeta ? aMeta.name : `动物${idx + 1}`,
+        id: botId, name: aMeta ? aMeta.name : `动物${idx + 1}`,
         animal, color, hat: HAT_STYLES[idx % HAT_STYLES.length], isBot: true, spawnIndex: idx
       });
       this.players.set(botId, bot);
@@ -205,17 +198,17 @@ export class GameRoom {
     if (list.length < 3) return;
 
     this.state = 'secret_reveal';
-    this.phaseTimer = 4.6;
+    this.phaseTimer = 4.4;
+    this.elapsed = 0;
     this.voyageTimeLeft = PHYSICS.VOYAGE_DURATION;
-    this.dayNum = 1;
-    this.weather = WEATHER_CARDS[0];
-    this.weatherTimeLeft = this.weather.duration;
-    this.waveIntensity = 0;
+    this.waterY = SHIP.BASE_WATER_Y;
+    this.currentAct = FLOOD_ACTS[0];
     this.shipRoll = 0;
     this.shipPitch = 0;
+    this.rollTorque = 0;
+    this.pitchTorque = 0;
     this.finalResults = [];
 
-    // Deal SECRET Ally & Rival cards (exact Lifeboat spirit!)
     const ids = list.map(p => p.id);
     list.forEach((p, idx) => {
       const others = shuffle(ids.filter(id => id !== p.id));
@@ -227,160 +220,133 @@ export class GameRoom {
       p.vx = p.vy = p.vz = 0;
       p.yaw = Math.atan2(-sp.x, -sp.z);
       p.grounded = true;
-      p.alive = true;
-      p.hp = 100;
-      p.shield = false;
-      p.inventory = [];
-      p.knockouts = 0;
-      p.dashTimer = 0;
-      p.dashCooldown = 0;
-      p.bumpCooldown = 0;
-      p.stunTimer = 0;
-      p.invulnTimer = 0.8;
-      p.deathReason = '';
+      p.life = 'alive';
+      p.oxygen = PHYSICS.SWIM_OXYGEN_SEC;
+      p.jewels = 0;
+      p.jewelScore = 0;
+      p.saves = 0;
+      p.kicks = 0;
+      p.dashTimer = 0; p.dashCooldown = 0; p.bumpCooldown = 0;
+      p.stunTimer = 0; p.invulnTimer = 0.8;
+      p.emote = null; p.emoteTimer = 0;
+      p.clueText = null; p.clueTimer = 0;
       p.lastHitBy = null;
     });
 
-    this.crates = [];
-    this.spawnCrates(7);
-    this.hazards = [];
-    this.spawnHazards(2);
+    // Spawn jewels (heavily loaded in 0层底舱!)
+    this.jewels = JEWEL_SPOTS.map((sp) => ({
+      id: this.nextJewelId++,
+      x: sp.x, y: sp.y, z: sp.z, value: sp.value
+    }));
+
+    // Spawn heavy movable Ballast Iron Crates (压舱铁箱!)
+    this.ballast = INITIAL_BALLAST.map((b, i) => ({
+      id: i + 1,
+      x: b.x, y: b.y, z: b.z,
+      vx: 0, vz: 0, mass: b.mass
+    }));
 
     this.onEvent(this.code, 'sfx', { name: 'horn' });
   }
 
   returnToLobby() {
     this.state = 'lobby';
-    this.waveIntensity = 0;
-    this.crates = [];
-    this.hazards = [];
+    this.waterY = SHIP.BASE_WATER_Y;
+    this.currentAct = FLOOD_ACTS[0];
+    this.shipRoll = 0;
+    this.shipPitch = 0;
+    this.jewels = [];
+    this.ballast = [];
     let idx = 0;
     for (const p of this.players.values()) {
       const sp = SPAWN_POINTS[idx % SPAWN_POINTS.length];
       p.x = sp.x; p.y = sp.y; p.z = sp.z;
       p.vx = p.vy = p.vz = 0;
-      p.alive = true;
-      p.hp = 100;
-      p.shield = false;
+      p.life = 'alive';
+      p.oxygen = PHYSICS.SWIM_OXYGEN_SEC;
       idx++;
     }
     this.syncBots();
   }
 
-  spawnCrates(count) {
-    const spots = shuffle(CRATE_SPOTS);
-    for (let i = 0; i < count; i++) {
-      if (this.crates.length >= 9) return;
-      const sp = spots[i % spots.length];
-      const occupied = this.crates.some(c => Math.hypot(c.x - sp.x, c.z - sp.z) < 1.5 && Math.abs(c.y - sp.y) < 1.5);
-      if (occupied) continue;
-      const itemId = ITEM_POOL[Math.floor(Math.random() * ITEM_POOL.length)];
-      this.crates.push({ id: this.nextCrateId++, itemId, x: sp.x, y: sp.y, z: sp.z });
-    }
-  }
-
-  spawnHazards(count) {
-    for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      this.hazards.push({
-        id: this.nextHazardId++,
-        x: i % 2 === 0 ? -4.5 : 4.5,
-        z: -6 + Math.random() * 14,
-        y: 0.72,
-        vx: Math.cos(angle) * 3.8,
-        vz: Math.sin(angle) * 3.8,
-        r: 0.72,
-        kind: i % 2 === 0 ? 'beachball' : 'ring'
-      });
-    }
-  }
-
-  flipNextWeather() {
-    this.dayNum += 1;
-    // Rotate through Lifeboat weather deck
-    const pool = WEATHER_CARDS.filter(w => w.id !== this.weather.id);
-    this.weather = pool[Math.floor(Math.random() * pool.length)];
-    this.weatherTimeLeft = this.weather.duration;
-
-    if (this.weather.id === 'wave' || this.weather.id === 'storm') {
-      const side = Math.floor(Math.random() * 4);
-      if (side === 0) { this.waveDirX = 1; this.waveDirZ = 0; }
-      else if (side === 1) { this.waveDirX = -1; this.waveDirZ = 0; }
-      else if (side === 2) { this.waveDirX = 0.7; this.waveDirZ = 0.7; }
-      else { this.waveDirX = -0.7; this.waveDirZ = 0.7; }
-      this.onEvent(this.code, 'sfx', { name: 'wave' });
-    } else if (this.weather.id === 'calm') {
-      this.spawnCrates(4);
-      this.onEvent(this.code, 'sfx', { name: 'coin' });
-    }
-    this.onEvent(this.code, 'toast', { text: `📜 第 ${this.dayNum} 天天气牌：${this.weather.icon} ${this.weather.name}！` });
-  }
-
-  attemptLoot(playerId) {
+  // Context action [E]:
+  // - If SWIMMING near a green Boarding Ladder -> CLIMB ABOARD!
+  // - If ALIVE near a SWIMMING animal -> SAVE / 扶一把! (public clue drama!)
+  attemptInteract(playerId) {
     if (this.state !== 'playing') return;
     const p = this.players.get(playerId);
-    if (!p || !p.alive) return;
-    if (p.inventory.length >= PHYSICS.MAX_INVENTORY) {
-      if (!p.isBot) this.onEvent(this.code, 'toast_one', { playerId, text: '🎒 背包已满 (最多3张物资牌)，先使用一张吧！' });
+    if (!p || p.life === 'drowned') return;
+
+    // 1. Swimming self-rescue via Boarding Ladder!
+    if (p.life === 'swimming') {
+      for (const lad of BOARDING_LADDERS) {
+        if (Math.hypot(p.x - lad.x, p.z - lad.z) < PHYSICS.BOARD_RANGE) {
+          p.x = lad.boardX;
+          p.z = lad.boardZ;
+          p.y = Math.max(lad.boardY, this.waterY + 1.2) + 0.5;
+          p.vx = 0; p.vy = 5.5; p.vz = 0;
+          p.life = 'alive';
+          p.oxygen = PHYSICS.SWIM_OXYGEN_SEC;
+          p.invulnTimer = 1.2;
+          p.emote = '😮‍💨'; p.emoteTimer = 1.8;
+          this.onEvent(this.code, 'sfx', { name: 'jump' });
+          this.onEvent(this.code, 'toast', { text: `🪜 ${p.name} 从上船口爬回甲板啦！` });
+          return;
+        }
+      }
       return;
     }
 
-    for (let i = 0; i < this.crates.length; i++) {
-      const c = this.crates[i];
-      if (Math.hypot(p.x - c.x, p.z - c.z) < PHYSICS.LOOT_RANGE && Math.abs(p.y - c.y) < 1.8) {
-        this.crates.splice(i, 1);
-        p.inventory.push(c.itemId);
-        const item = ITEMS[c.itemId];
-        this.onEvent(this.code, 'sfx', { name: 'coin' });
-        if (!p.isBot) this.onEvent(this.code, 'toast_one', { playerId, text: `🎁 获得物资：${item.icon} ${item.name}！` });
+    // 2. On-deck animal saves a nearby swimming animal! ("扶一把！")
+    for (const target of this.players.values()) {
+      if (target.id === p.id || target.life !== 'swimming') continue;
+      if (Math.hypot(p.x - target.x, p.z - target.z) < PHYSICS.SAVE_RANGE) {
+        target.x = p.x * 0.85;
+        target.z = p.z * 0.85;
+        target.y = Math.max(p.y, this.waterY + 1.4) + 0.6;
+        target.vx = 0; target.vy = 4.0; target.vz = 0;
+        target.life = 'alive';
+        target.oxygen = PHYSICS.SWIM_OXYGEN_SEC;
+        target.invulnTimer = 1.5;
+
+        p.saves += 1;
+        p.emote = '😇'; p.emoteTimer = 2.6;
+        p.clueText = `刚扶了 ${target.name}`; p.clueTimer = 5.0;
+
+        this.onEvent(this.code, 'sfx', { name: 'crown' });
+        this.onEvent(this.code, 'toast', { text: `😇 ${p.name} 扶起了 ${target.name}！（难道是秘密好友？）` });
         return;
       }
     }
   }
 
-  useItem(playerId, slotIndex) {
-    if (this.state !== 'playing') return;
+  // Explicit kick helper [K] / also triggered when bumping a swimming animal!
+  attemptKickNearby(playerId) {
+    if (this.state !== 'playing') return false;
     const p = this.players.get(playerId);
-    if (!p || !p.alive) return;
-    const idx = Number(slotIndex);
-    if (idx < 0 || idx >= p.inventory.length) return;
+    if (!p || p.life !== 'alive') return false;
 
-    const itemId = p.inventory[idx];
-    if (itemId === 'jewel') return; // Passive score item!
-    p.inventory.splice(idx, 1);
+    for (const target of this.players.values()) {
+      if (target.id === p.id || target.life !== 'swimming') continue;
+      if (Math.hypot(p.x - target.x, p.z - target.z) < PHYSICS.SAVE_RANGE) {
+        const dx = target.x - p.x;
+        const dz = target.z - p.z;
+        const d = Math.hypot(dx, dz) || 1;
+        target.vx = (dx / d) * 14.0;
+        target.vz = (dz / d) * 14.0;
+        target.oxygen = Math.max(0.2, target.oxygen - 2.6);
 
-    if (itemId === 'water') {
-      p.hp = Math.min(100, p.hp + 38);
-      this.onEvent(this.code, 'sfx', { name: 'coin' });
-      this.onEvent(this.code, 'toast', { text: `💧 ${p.name} 喝下淡水，体力恢复！` });
-    } else if (itemId === 'lifebuoy') {
-      p.shield = true;
-      this.onEvent(this.code, 'sfx', { name: 'boing' });
-      this.onEvent(this.code, 'toast', { text: `🛟 ${p.name} 套上救生圈护盾！` });
-    } else if (itemId === 'oar') {
-      this.waveIntensity = Math.max(0, this.waveIntensity - 0.65);
-      p.dashCooldown = 0;
-      p.bumpCooldown = 0;
-      this.onEvent(this.code, 'sfx', { name: 'go' });
-      this.onEvent(this.code, 'toast', { text: `🚣 ${p.name} 用力划桨，稳住了船身！` });
-    } else if (itemId === 'flare') {
-      this.onEvent(this.code, 'bump', { x: p.x, y: p.y, z: p.z });
-      this.onEvent(this.code, 'sfx', { name: 'hit' });
-      this.onEvent(this.code, 'toast', { text: `🧨 ${p.name} 引爆了信号弹冲击波！` });
-      for (const other of this.players.values()) {
-        if (other.id === p.id || !other.alive) continue;
-        const dx = other.x - p.x;
-        const dz = other.z - p.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 5.5 && Math.abs(other.y - p.y) < 2.2) {
-          const nx = d > 0.01 ? dx / d : 1;
-          const nz = d > 0.01 ? dz / d : 0;
-          other.vx += nx * 16.5; other.vz += nz * 16.5; other.vy = 6.2;
-          other.grounded = false; other.stunTimer = 0.35;
-          other.lastHitBy = p.id; other.lastHitTime = this.time;
-        }
+        p.kicks += 1;
+        p.emote = '😈'; p.emoteTimer = 2.6;
+        p.clueText = `刚踹了 ${target.name}`; p.clueTimer = 5.0;
+
+        this.onEvent(this.code, 'hit', { x: target.x, y: target.y + 0.5, z: target.z });
+        this.onEvent(this.code, 'sfx', { name: 'hit' });
+        this.onEvent(this.code, 'toast', { text: `😈 ${p.name} 一脚踹开了 ${target.name}！（氧气 -2.6s！）` });
+        return true;
       }
     }
+    return false;
   }
 
   resolveStaticCollisions(p, r) {
@@ -410,12 +376,8 @@ export class GameRoom {
       const dz = p.z - cz;
       const dist = Math.hypot(dx, dz);
       if (dist < r) {
-        if (dist > 0.0001) {
-          p.x = cx + (dx / dist) * r;
-          p.z = cz + (dz / dist) * r;
-        } else {
-          p.z = b.maxZ + r;
-        }
+        if (dist > 0.0001) { p.x = cx + (dx / dist) * r; p.z = cz + (dz / dist) * r; }
+        else { p.z = b.maxZ + r; }
       }
     }
 
@@ -446,53 +408,76 @@ export class GameRoom {
   updateBotAI(bot, dt) {
     bot.input.moveX = 0; bot.input.moveZ = 0;
     bot.input.jump = false; bot.input.dash = false; bot.input.bump = false;
-    if (!bot.alive) return;
+    if (bot.life === 'drowned') return;
 
-    // Auto-use survival items!
-    const waterIdx = bot.inventory.indexOf('water');
-    if (waterIdx !== -1 && bot.hp < 55) this.useItem(bot.id, waterIdx);
-    const buoyIdx = bot.inventory.indexOf('lifebuoy');
-    if (buoyIdx !== -1 && !bot.shield) this.useItem(bot.id, buoyIdx);
-
-    const hw = getShipHalfWidthAtZ(bot.z);
-    if (Math.abs(bot.x) > hw - 2.3 || bot.z > SHIP.MAX_Z - 2.4 || bot.z < -17.0) {
-      const d = Math.hypot(-bot.x, 1.0 - bot.z) || 1;
-      bot.input.moveX = -bot.x / d;
-      bot.input.moveZ = (1.0 - bot.z) / d;
-      return;
-    }
-
-    // Resist big wave
-    if (this.waveIntensity > 0.35) {
-      bot.input.moveX = clamp(-this.waveDirX * 0.9 - bot.x * 0.12, -1, 1);
-      bot.input.moveZ = clamp(-this.waveDirZ * 0.9 - bot.z * 0.1, -1, 1);
-      return;
-    }
-
-    // Go loot nearby supply crate if inventory not full
-    if (bot.inventory.length < PHYSICS.MAX_INVENTORY && this.crates.length > 0) {
-      let bestC = null; let bestD = 9;
-      for (const c of this.crates) {
-        const d = Math.hypot(c.x - bot.x, c.z - bot.z);
-        if (d < bestD) { bestD = d; bestC = c; }
+    // 1. If SWIMMING -> frantically swim to nearest glowing green Boarding Ladder!
+    if (bot.life === 'swimming') {
+      let bestLad = BOARDING_LADDERS[0];
+      let bestD = Infinity;
+      for (const lad of BOARDING_LADDERS) {
+        const d = Math.hypot(lad.x - bot.x, lad.z - bot.z);
+        if (d < bestD) { bestD = d; bestLad = lad; }
       }
-      if (bestC) {
-        if (bestD < PHYSICS.LOOT_RANGE) { this.attemptLoot(bot.id); return; }
-        bot.input.moveX = (bestC.x - bot.x) / (bestD || 1);
-        bot.input.moveZ = (bestC.z - bot.z) / (bestD || 1);
+      bot.input.moveX = (bestLad.x - bot.x) / (bestD || 1);
+      bot.input.moveZ = (bestLad.z - bot.z) / (bestD || 1);
+      if (bestD < PHYSICS.BOARD_RANGE) this.attemptInteract(bot.id);
+      return;
+    }
+
+    // 2. If swimming Ally is nearby -> SAVE them! If Rival -> KICK them!
+    for (const other of this.players.values()) {
+      if (other.id === bot.id || other.life !== 'swimming') continue;
+      const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+      if (other.id === bot.allyId && d < 6.0) {
+        bot.input.moveX = (other.x - bot.x) / (d || 1);
+        bot.input.moveZ = (other.z - bot.z) / (d || 1);
+        if (d < PHYSICS.SAVE_RANGE) this.attemptInteract(bot.id);
+        return;
+      }
+      if (other.id === bot.rivalId && d < 6.0) {
+        bot.input.moveX = (other.x - bot.x) / (d || 1);
+        bot.input.moveZ = (other.z - bot.z) / (d || 1);
+        if (d < PHYSICS.SAVE_RANGE && Math.random() < 0.08) this.attemptKickNearby(bot.id);
         return;
       }
     }
 
-    // Actively hunt secret RIVAL (avoid pushing secret ALLY!)
+    // 3. Escape rising flood!
+    if (bot.y < this.waterY + 2.4) {
+      const targetZ = bot.z < 0 ? -13.5 : 16.5;
+      const d = Math.hypot(-bot.x, targetZ - bot.z) || 1;
+      bot.input.moveX = -bot.x / d;
+      bot.input.moveZ = (targetZ - bot.z) / d;
+      if (bot.grounded && Math.random() < 0.06) bot.input.jump = true;
+      return;
+    }
+
+    // 4. Act 1: Grab dry jewels (especially in 0层底舱!)
+    if (this.currentAct.act === 1 && this.jewels.length > 0) {
+      const dryJewels = this.jewels.filter(j => j.y > this.waterY + 1.0);
+      if (dryJewels.length > 0) {
+        let bestJ = dryJewels[0]; let bestD = Infinity;
+        for (const j of dryJewels) {
+          const d = Math.hypot(j.x - bot.x, j.z - bot.z);
+          if (d < bestD) { bestD = d; bestJ = j; }
+        }
+        if (bestD < 12) {
+          bot.input.moveX = (bestJ.x - bot.x) / (bestD || 1);
+          bot.input.moveZ = (bestJ.z - bot.z) / (bestD || 1);
+          return;
+        }
+      }
+    }
+
+    // 5. Hunt secret RIVAL & avoid edges!
     const rival = this.players.get(bot.rivalId);
-    if (rival && rival.alive) {
+    if (rival && rival.life === 'alive') {
       const dx = rival.x - bot.x;
       const dz = rival.z - bot.z;
       const d = Math.hypot(dx, dz) || 1;
       bot.input.moveX = dx / d;
       bot.input.moveZ = dz / d;
-      if (d < 3.6 && bot.dashCooldown <= 0 && Math.random() < 0.065) bot.input.dash = true;
+      if (d < 3.6 && bot.dashCooldown <= 0 && Math.random() < 0.06) bot.input.dash = true;
       if (d < 2.8 && bot.bumpCooldown <= 0 && Math.random() < 0.05) bot.input.bump = true;
     }
   }
@@ -501,18 +486,14 @@ export class GameRoom {
     this.time += dt;
 
     if (this.state === 'lobby' || this.state === 'game_over') {
-      this.shipRoll = Math.sin(this.time * 0.7) * 0.028;
-      this.shipPitch = Math.cos(this.time * 0.5) * 0.016;
-      for (const p of this.players.values()) {
-        if (p.emoteTimer > 0) { p.emoteTimer -= dt; if (p.emoteTimer <= 0) p.emote = null; }
-      }
+      this.shipRoll = Math.sin(this.time * 0.7) * 0.025;
+      this.shipPitch = Math.cos(this.time * 0.5) * 0.015;
       return;
     }
 
     if (this.state === 'secret_reveal') {
       this.phaseTimer -= dt;
-      this.shipRoll = Math.sin(this.time * 0.7) * 0.028;
-      this.shipPitch = Math.cos(this.time * 0.5) * 0.016;
+      this.shipRoll = Math.sin(this.time * 0.7) * 0.025;
       if (this.phaseTimer <= 0) {
         this.state = 'playing';
         this.onEvent(this.code, 'sfx', { name: 'go' });
@@ -521,39 +502,107 @@ export class GameRoom {
     }
 
     // === PLAYING ===
-    this.voyageTimeLeft = Math.max(0, this.voyageTimeLeft - dt);
-    this.weatherTimeLeft -= dt;
-    if (this.weatherTimeLeft <= 0) {
-      this.flipNextWeather();
+    this.elapsed += dt;
+    this.voyageTimeLeft = Math.max(0, PHYSICS.VOYAGE_DURATION - this.elapsed);
+
+    // === SYSTEM 1: Rising Flood Progression (3-Act Movie Pacing!) ===
+    let newAct = FLOOD_ACTS[0];
+    for (const a of FLOOD_ACTS) if (this.elapsed >= a.startElapsed) newAct = a;
+    if (newAct.act !== this.currentAct.act) {
+      this.currentAct = newAct;
+      this.onEvent(this.code, 'sfx', { name: 'wave' });
+      this.onEvent(this.code, 'toast', { text: `🚨 ${newAct.name} — ${newAct.sub}` });
+    }
+    this.waterY += (this.currentAct.targetWaterY - this.waterY) * Math.min(1, dt * 0.22);
+
+    // === SYSTEM 2: Real Center-of-Mass Ship Tilt! ===
+    let rollSum = 0;
+    let pitchSum = 0;
+    for (const p of this.players.values()) {
+      if (p.life !== 'alive') continue;
+      rollSum += (p.x / SHIP.HALF_WIDTH) * 1.15;
+      pitchSum += (p.z / SHIP.MAX_Z) * 0.45;
+    }
+    for (const bl of this.ballast) {
+      rollSum += (bl.x / SHIP.HALF_WIDTH) * bl.mass;
+      pitchSum += (bl.z / SHIP.MAX_Z) * bl.mass * 0.35;
+    }
+    this.rollTorque = clamp(rollSum / 7.5, -1.0, 1.0);
+    this.pitchTorque = clamp(pitchSum / 9.5, -1.0, 1.0);
+
+    const waveSway = Math.sin(this.time * 0.9) * (0.025 + this.currentAct.act * 0.015);
+    const targetRoll = waveSway + this.rollTorque * 0.21;
+    const targetPitch = Math.cos(this.time * 0.6) * 0.018 - this.pitchTorque * 0.095 - (this.currentAct.act === 3 ? 0.055 : 0);
+    this.shipRoll += (targetRoll - this.shipRoll) * Math.min(1, dt * 3.0);
+    this.shipPitch += (targetPitch - this.shipPitch) * Math.min(1, dt * 2.5);
+
+    // Slide heavy Ballast Iron Crates according to REAL ship tilt!
+    for (const bl of this.ballast) {
+      bl.vx += Math.sin(this.shipRoll) * 11.5 * dt;
+      bl.vz += -Math.sin(this.shipPitch) * 7.5 * dt;
+      bl.vx *= Math.pow(0.28, dt);
+      bl.vz *= Math.pow(0.28, dt);
+      bl.x += bl.vx * dt;
+      bl.z += bl.vz * dt;
+      const hw = getShipHalfWidthAtZ(bl.z) - 1.4;
+      if (Math.abs(bl.x) > hw) { bl.x = Math.sign(bl.x) * hw; bl.vx *= -0.4; }
+      if (bl.z > SHIP.MAX_Z - 1.6) { bl.z = SHIP.MAX_Z - 1.6; bl.vz *= -0.4; }
+      if (bl.z < -20.0) { bl.z = -20.0; bl.vz *= -0.4; }
+      const sy = getSupportHeightAt(bl.x, bl.z, bl.y, 0.7);
+      if (sy !== null) bl.y = sy;
     }
 
-    const targetWave = this.weather.id === 'storm' ? 0.95 : (this.weather.id === 'wave' ? 0.85 : 0);
-    this.waveIntensity += (targetWave - this.waveIntensity) * Math.min(1, dt * 1.4);
-
-    const ambientRoll = Math.sin(this.time * 0.75) * 0.032;
-    const ambientPitch = Math.cos(this.time * 0.55) * 0.018;
-    this.shipRoll += (ambientRoll + this.waveDirX * this.waveIntensity * 0.145 - this.shipRoll) * Math.min(1, dt * 3.5);
-    this.shipPitch += (ambientPitch - this.waveDirZ * this.waveIntensity * 0.08 - this.shipPitch) * Math.min(1, dt * 3.5);
-
-    if (this.crates.length < 4 && Math.random() < dt * 0.35) this.spawnCrates(2);
-
+    // Update players
     for (const p of this.players.values()) {
       if (p.emoteTimer > 0) { p.emoteTimer -= dt; if (p.emoteTimer <= 0) p.emote = null; }
-      if (p.isBot) this.updateBotAI(p, dt);
-      if (!p.alive) continue;
+      if (p.clueTimer > 0) { p.clueTimer -= dt; if (p.clueTimer <= 0) p.clueText = null; }
+      if (p.life === 'drowned') continue;
 
-      // Weather effect: 🥵 Scorching Sun drains HP on exposed upper decks (0层底舱阴凉处 immune!)
-      if (this.weather.id === 'sun' && p.y >= 1.8) {
-        p.hp = Math.max(0, p.hp - dt * 5.2);
-        if (p.hp <= 0) {
-          p.alive = false;
-          p.deathReason = '中暑晕倒';
-          this.onEvent(this.code, 'sfx', { name: 'splash' });
-          this.onEvent(this.code, 'toast', { text: `🥵 ${p.name} 在甲板上晒晕倒下了！快躲进0层底舱！` });
-          continue;
+      if (p.isBot) this.updateBotAI(p, dt);
+
+      // === SWIMMING STATE (Don't die immediately — struggle & swim to a ladder!) ===
+      if (p.life === 'swimming') {
+        p.oxygen -= dt;
+        let mx = p.input.moveX;
+        let mz = p.input.moveZ;
+        const mLen = Math.hypot(mx, mz);
+        if (mLen > 1) { mx /= mLen; mz /= mLen; }
+        if (mLen > 0.05) {
+          p.yaw = Math.atan2(mx, mz);
+          p.vx += (mx * PHYSICS.SWIM_SPEED - p.vx) * Math.min(1, dt * 6);
+          p.vz += (mz * PHYSICS.SWIM_SPEED - p.vz) * Math.min(1, dt * 6);
+        } else {
+          p.vx *= Math.pow(0.25, dt);
+          p.vz *= Math.pow(0.25, dt);
         }
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
+        p.y = this.waterY - 0.15;
+        // Keep swimming animals near the ship so ladders & rescuers stay reachable!
+        p.x = clamp(p.x, -17.5, 17.5);
+        p.z = clamp(p.z, -29.0, 29.0);
+
+        // Pressing Space near a ladder climbs aboard too!
+        if (p.input.jump) {
+          p.input.jump = false;
+          this.attemptInteract(p.id);
+        }
+        p.input.dash = false; p.input.bump = false;
+
+        if (p.oxygen <= 0) {
+          p.life = 'drowned';
+          // Drop jewels on deck? Keep 0 if drowned!
+          if (p.lastHitBy && this.time - p.lastHitTime < 9.0) {
+            const attacker = this.players.get(p.lastHitBy);
+            if (attacker) attacker.kicks += 1;
+          }
+          this.onEvent(this.code, 'sfx', { name: 'splash' });
+          this.onEvent(this.code, 'toast', { text: `🫧 ${p.name} 体力耗尽溺亡了！` });
+        }
+        continue;
       }
 
+      // === ALIVE ON SHIP ===
       p.dashCooldown = Math.max(0, p.dashCooldown - dt);
       p.bumpCooldown = Math.max(0, p.bumpCooldown - dt);
       p.dashTimer = Math.max(0, p.dashTimer - dt);
@@ -573,9 +622,6 @@ export class GameRoom {
         p.yaw += diff * Math.min(1, dt * 14);
       }
 
-      const inPool = isInPool(p.x, p.z) && p.y <= 0.1;
-      const maxSpeed = PHYSICS.MOVE_SPEED * (inPool ? PHYSICS.POOL_SPEED_MULT : 1.0);
-
       if (p.input.dash && p.dashCooldown <= 0 && p.stunTimer <= 0) {
         p.dashCooldown = PHYSICS.DASH_COOLDOWN;
         p.dashTimer = PHYSICS.DASH_DURATION;
@@ -594,19 +640,29 @@ export class GameRoom {
         p.bumpCooldown = PHYSICS.BUMP_COOLDOWN;
         this.onEvent(this.code, 'bump', { x: p.x, y: p.y, z: p.z });
         this.onEvent(this.code, 'sfx', { name: 'bump' });
+        // Also kicks any swimming animal nearby!
+        this.attemptKickNearby(p.id);
         for (const other of this.players.values()) {
-          if (other.id === p.id || !other.alive || other.invulnTimer > 0) continue;
+          if (other.id === p.id || other.life !== 'alive' || other.invulnTimer > 0) continue;
           const dx = other.x - p.x;
           const dz = other.z - p.z;
           const dist = Math.hypot(dx, dz);
           if (dist < PHYSICS.BUMP_RADIUS && Math.abs(other.y - p.y) < 1.8) {
-            if (other.shield) { other.shield = false; this.onEvent(this.code, 'sfx', { name: 'boing' }); continue; }
             const nx = dist > 0.001 ? dx / dist : 1;
             const nz = dist > 0.001 ? dz / dist : 0;
-            const power = PHYSICS.BUMP_KNOCKBACK * (this.weather.id === 'storm' ? 1.2 : 1.0);
-            other.vx += nx * power; other.vz += nz * power; other.vy = Math.max(other.vy, 5.2);
-            other.grounded = false; other.stunTimer = 0.25; other.hp = Math.max(10, other.hp - 8);
+            other.vx += nx * PHYSICS.BUMP_KNOCKBACK;
+            other.vz += nz * PHYSICS.BUMP_KNOCKBACK;
+            other.vy = Math.max(other.vy, 5.2);
+            other.grounded = false; other.stunTimer = 0.25;
             other.lastHitBy = p.id; other.lastHitTime = this.time;
+          }
+        }
+        // Push heavy Ballast Iron Crates!
+        for (const bl of this.ballast) {
+          const dx = bl.x - p.x; const dz = bl.z - p.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 3.4 && Math.abs(bl.y - p.y) < 1.6 && d > 0.01) {
+            bl.vx += (dx / d) * 11.5; bl.vz += (dz / d) * 11.5;
           }
         }
       }
@@ -619,24 +675,34 @@ export class GameRoom {
       p.input.jump = false;
 
       if (p.dashTimer <= 0 && p.stunTimer <= 0) {
-        p.vx += (mx * maxSpeed - p.vx) * Math.min(1, dt * (p.grounded ? PHYSICS.ACCEL / 2.2 : 5.5));
-        p.vz += (mz * maxSpeed - p.vz) * Math.min(1, dt * (p.grounded ? PHYSICS.ACCEL / 2.2 : 5.5));
+        p.vx += (mx * PHYSICS.MOVE_SPEED - p.vx) * Math.min(1, dt * (p.grounded ? PHYSICS.ACCEL / 2.2 : 5.5));
+        p.vz += (mz * PHYSICS.MOVE_SPEED - p.vz) * Math.min(1, dt * (p.grounded ? PHYSICS.ACCEL / 2.2 : 5.5));
       } else {
         p.vx *= Math.pow(0.28, dt); p.vz *= Math.pow(0.28, dt);
       }
 
-      if (this.waveIntensity > 0.08) {
-        const shieldMult = p.shield ? 0.45 : 1.0;
-        const deckMult = p.y < -1.4 ? 0.42 : (p.y >= 4.9 ? 0.78 : 1.0);
-        p.vx += this.waveDirX * this.waveIntensity * PHYSICS.WAVE_SLIDE_FORCE * shieldMult * deckMult * dt;
-        p.vz += this.waveDirZ * this.waveIntensity * PHYSICS.WAVE_SLIDE_FORCE * shieldMult * deckMult * dt;
-      }
+      // Slide directly proportional to REAL ship tilt angle!
+      p.vx += Math.sin(this.shipRoll) * PHYSICS.WAVE_SLIDE_FORCE * dt;
+      p.vz += -Math.sin(this.shipPitch) * PHYSICS.WAVE_SLIDE_FORCE * 0.7 * dt;
 
       const prevY = p.y;
       p.x += p.vx * dt; p.z += p.vz * dt;
       p.vy -= PHYSICS.GRAVITY * dt; p.y += p.vy * dt;
 
       this.resolveStaticCollisions(p, PHYSICS.PLAYER_RADIUS);
+
+      // Push ballast crates with dash!
+      for (const bl of this.ballast) {
+        if (Math.abs(bl.y - p.y) > 1.4) continue;
+        const dx = bl.x - p.x; const dz = bl.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1.35 && d > 0.001) {
+          const nx = dx / d; const nz = dz / d;
+          const push = p.dashTimer > 0 ? 11.0 : 4.2;
+          bl.vx += nx * push * dt * 12; bl.vz += nz * push * dt * 12;
+          p.x -= nx * (1.35 - d) * 0.5; p.z -= nz * (1.35 - d) * 0.5;
+        }
+      }
 
       const supportY = getSupportHeightAt(p.x, p.z, prevY, 0.78);
       if (supportY !== null && p.y <= supportY && p.vy <= 0 && prevY >= supportY - 0.85) {
@@ -645,6 +711,7 @@ export class GameRoom {
         p.grounded = false;
       }
 
+      // Jump pads
       if (p.vy <= 2.0) {
         for (const jp of SHIP.JUMP_PADS) {
           if (Math.hypot(p.x - jp.x, p.z - jp.z) < jp.r + 0.35 && Math.abs(p.y - jp.y) < 0.75) {
@@ -655,20 +722,32 @@ export class GameRoom {
         }
       }
 
-      if (p.y < SHIP.WATER_Y) {
-        p.alive = false;
-        p.deathReason = '坠入大海';
-        if (p.lastHitBy && this.time - p.lastHitTime < 5.0) {
-          const attacker = this.players.get(p.lastHitBy);
-          if (attacker) attacker.knockouts += 1;
+      // Collect gleaming Jewels!
+      for (let i = this.jewels.length - 1; i >= 0; i--) {
+        const j = this.jewels[i];
+        if (Math.hypot(p.x - j.x, p.z - j.z) < PHYSICS.JEWEL_RANGE && Math.abs(p.y - j.y) < 1.6) {
+          this.jewels.splice(i, 1);
+          p.jewels += 1;
+          p.jewelScore += j.value;
+          this.onEvent(this.code, 'sfx', { name: 'coin' });
+          if (!p.isBot) this.onEvent(this.code, 'toast_one', { playerId: p.id, text: `💎 抢到珠宝！+${j.value} 暗分！` });
         }
-        this.onEvent(this.code, 'splash', { x: p.x, z: p.z, name: p.name });
+      }
+
+      // Hit the rising ocean water -> ENTER SWIMMING (don't instant-die!)
+      if (p.y < this.waterY - 0.25) {
+        p.life = 'swimming';
+        p.oxygen = PHYSICS.SWIM_OXYGEN_SEC;
+        p.y = this.waterY - 0.15;
+        p.vy = 0;
+        p.emote = '🆘'; p.emoteTimer = 3.0;
+        this.onEvent(this.code, 'splash', { x: p.x, z: p.z, y: this.waterY, name: p.name });
         this.onEvent(this.code, 'sfx', { name: 'splash' });
       }
     }
 
-    // Player vs player dash knockback
-    const alivePlayers = [...this.players.values()].filter(p => p.alive);
+    // Player vs player dash collisions
+    const alivePlayers = [...this.players.values()].filter(p => p.life === 'alive');
     for (let i = 0; i < alivePlayers.length; i++) {
       for (let j = i + 1; j < alivePlayers.length; j++) {
         const a = alivePlayers[i]; const b = alivePlayers[j];
@@ -682,95 +761,56 @@ export class GameRoom {
           a.x -= nx * overlap; a.z -= nz * overlap;
           b.x += nx * overlap; b.z += nz * overlap;
           if (a.dashTimer > 0 && b.invulnTimer <= 0) {
-            if (b.shield) { b.shield = false; a.dashTimer = 0; this.onEvent(this.code, 'sfx', { name: 'boing' }); }
-            else {
-              b.vx = nx * PHYSICS.DASH_KNOCKBACK; b.vz = nz * PHYSICS.DASH_KNOCKBACK;
-              b.vy = 5.4; b.grounded = false; b.stunTimer = 0.28; b.hp = Math.max(10, b.hp - 12);
-              b.lastHitBy = a.id; b.lastHitTime = this.time; a.dashTimer = 0;
-              this.onEvent(this.code, 'hit', { x: (a.x + b.x) / 2, y: a.y + 0.8, z: (a.z + b.z) / 2 });
-              this.onEvent(this.code, 'sfx', { name: 'hit' });
-            }
+            b.vx = nx * PHYSICS.DASH_KNOCKBACK; b.vz = nz * PHYSICS.DASH_KNOCKBACK;
+            b.vy = 5.4; b.grounded = false; b.stunTimer = 0.28;
+            b.lastHitBy = a.id; b.lastHitTime = this.time; a.dashTimer = 0;
+            this.onEvent(this.code, 'hit', { x: (a.x + b.x) / 2, y: a.y + 0.8, z: (a.z + b.z) / 2 });
+            this.onEvent(this.code, 'sfx', { name: 'hit' });
           } else if (b.dashTimer > 0 && a.invulnTimer <= 0) {
-            if (a.shield) { a.shield = false; b.dashTimer = 0; this.onEvent(this.code, 'sfx', { name: 'boing' }); }
-            else {
-              a.vx = -nx * PHYSICS.DASH_KNOCKBACK; a.vz = -nz * PHYSICS.DASH_KNOCKBACK;
-              a.vy = 5.4; a.grounded = false; a.stunTimer = 0.28; a.hp = Math.max(10, a.hp - 12);
-              a.lastHitBy = b.id; a.lastHitTime = this.time; b.dashTimer = 0;
-              this.onEvent(this.code, 'hit', { x: (a.x + b.x) / 2, y: b.y + 0.8, z: (a.z + b.z) / 2 });
-              this.onEvent(this.code, 'sfx', { name: 'hit' });
-            }
+            a.vx = -nx * PHYSICS.DASH_KNOCKBACK; a.vz = -nz * PHYSICS.DASH_KNOCKBACK;
+            a.vy = 5.4; a.grounded = false; a.stunTimer = 0.28;
+            a.lastHitBy = b.id; a.lastHitTime = this.time; b.dashTimer = 0;
+            this.onEvent(this.code, 'hit', { x: (a.x + b.x) / 2, y: b.y + 0.8, z: (a.z + b.z) / 2 });
+            this.onEvent(this.code, 'sfx', { name: 'hit' });
           }
         }
       }
     }
 
-    // Hazards
-    for (const h of this.hazards) {
-      h.vx += this.waveDirX * this.waveIntensity * 4.2 * dt;
-      h.vz += this.waveDirZ * this.waveIntensity * 4.2 * dt;
-      const spd = Math.hypot(h.vx, h.vz);
-      if (spd > 6.6) { h.vx = (h.vx / spd) * 6.6; h.vz = (h.vz / spd) * 6.6; }
-      if (spd < 2.6) { h.vx *= 1.02; h.vz *= 1.02; }
-      h.x += h.vx * dt; h.z += h.vz * dt;
-      const hw = getShipHalfWidthAtZ(h.z) - h.r;
-      if (Math.abs(h.x) > hw) { h.x = Math.sign(h.x) * hw; h.vx *= -0.95; }
-      if (h.z > SHIP.MAX_Z - h.r) { h.z = SHIP.MAX_Z - h.r; h.vz *= -0.95; }
-      if (h.z < -16.5 + h.r) { h.z = -16.5 + h.r; h.vz *= -0.95; }
-      h.y = (getSupportHeightAt(h.x, h.z, 0.4, 0.5) ?? 0) + h.r * 0.85;
-      for (const p of alivePlayers) {
-        if (Math.abs(p.y - h.y) > 1.4) continue;
-        const d = Math.hypot(p.x - h.x, p.z - h.z);
-        if (d < h.r + PHYSICS.PLAYER_RADIUS && d > 0.001) {
-          const nx = (p.x - h.x) / d; const nz = (p.z - h.z) / d;
-          if (!p.shield) { p.vx += nx * 8.5; p.vz += nz * 8.5; p.vy = Math.max(p.vy, 3.6); }
-          h.vx -= nx * 3.5; h.vz -= nz * 3.5;
-          this.onEvent(this.code, 'sfx', { name: 'boing' });
-        }
-      }
-    }
-
-    // Rescue ship arrives OR <= 1 animal left -> Classic Lifeboat Secret Scoring!
-    if (this.voyageTimeLeft <= 0 || alivePlayers.length <= 1) {
+    // Rescue arrives OR everyone drowned
+    const notDrowned = [...this.players.values()].filter(p => p.life !== 'drowned');
+    if (this.voyageTimeLeft <= 0 || notDrowned.length <= 1) {
       this.finishVoyage();
     }
   }
 
   finishVoyage() {
     this.state = 'game_over';
-    this.waveIntensity = 0;
-
-    // Tally true Lifeboat secret objectives!
     const results = [];
     for (const p of this.players.values()) {
       const ally = this.players.get(p.allyId);
       const rival = this.players.get(p.rivalId);
-      const survivePts = p.alive ? SCORING.SURVIVE_SELF : 0;
-      const allyPts = ally?.alive ? SCORING.ALLY_ALIVE : 0;
-      const rivalPts = (rival && !rival.alive) ? SCORING.RIVAL_OVERBOARD : 0;
-      const itemPts = p.alive ? p.inventory.reduce((sum, id) => sum + (ITEMS[id]?.score || 0), 0) : 0;
-      const koPts = p.knockouts * SCORING.KNOCKOUT_BONUS;
-      const total = survivePts + allyPts + rivalPts + itemPts + koPts;
+      const survived = p.life !== 'drowned';
+      const allyAlive = Boolean(ally && ally.life !== 'drowned');
+      const rivalDrowned = Boolean(rival && rival.life === 'drowned');
+
+      const total =
+        (survived ? SCORING.SURVIVE_SELF : 0) +
+        (allyAlive ? SCORING.ALLY_ALIVE : 0) +
+        (rivalDrowned ? SCORING.RIVAL_DROWNED : 0) +
+        (survived ? p.jewelScore : 0) +
+        p.saves * SCORING.SAVE_BONUS +
+        p.kicks * SCORING.KICK_BONUS;
 
       results.push({
-        id: p.id,
-        name: p.name,
-        animal: p.animal,
-        alive: p.alive,
-        allyName: ally?.name || '-',
-        allyAlive: Boolean(ally?.alive),
-        rivalName: rival?.name || '-',
-        rivalOut: Boolean(rival && !rival.alive),
-        survivePts,
-        allyPts,
-        rivalPts,
-        itemPts,
-        koPts,
-        total
+        id: p.id, name: p.name, animal: p.animal, survived,
+        allyName: ally?.name || '-', allyAlive,
+        rivalName: rival?.name || '-', rivalDrowned,
+        jewels: p.jewels, saves: p.saves, kicks: p.kicks, total
       });
     }
     results.sort((a, b) => b.total - a.total);
     this.finalResults = results;
-
     this.onEvent(this.code, 'sfx', { name: 'victory' });
     this.onEvent(this.code, 'confetti', {});
   }
@@ -780,13 +820,16 @@ export class GameRoom {
     const ally = viewer ? this.players.get(viewer.allyId) : null;
     const rival = viewer ? this.players.get(viewer.rivalId) : null;
 
-    let nearCrateId = null;
-    if (viewer && viewer.alive && this.state === 'playing') {
-      for (const c of this.crates) {
-        if (Math.hypot(viewer.x - c.x, viewer.z - c.z) < PHYSICS.LOOT_RANGE && Math.abs(viewer.y - c.y) < 1.8) {
-          nearCrateId = c.id;
-          break;
-        }
+    let nearLadder = false;
+    let saveTargetName = null;
+    if (viewer && this.state === 'playing') {
+      if (viewer.life === 'swimming') {
+        nearLadder = BOARDING_LADDERS.some(l => Math.hypot(viewer.x - l.x, viewer.z - l.z) < PHYSICS.BOARD_RANGE);
+      } else if (viewer.life === 'alive') {
+        const t = [...this.players.values()].find(o =>
+          o.id !== viewer.id && o.life === 'swimming' && Math.hypot(viewer.x - o.x, viewer.z - o.z) < PHYSICS.SAVE_RANGE
+        );
+        if (t) saveTargetName = t.name;
       }
     }
 
@@ -797,32 +840,33 @@ export class GameRoom {
       botTargetCount: this.botTargetCount,
       phaseTimer: Number(this.phaseTimer.toFixed(1)),
       voyageTimeLeft: Number(this.voyageTimeLeft.toFixed(1)),
-      dayNum: this.dayNum,
-      weather: this.weather,
+      waterY: Number(this.waterY.toFixed(2)),
+      act: this.currentAct,
       shipRoll: Number(this.shipRoll.toFixed(4)),
       shipPitch: Number(this.shipPitch.toFixed(4)),
-      waveIntensity: Number(this.waveIntensity.toFixed(2)),
-      crates: this.crates,
-      hazards: this.hazards,
+      rollTorque: Number(this.rollTorque.toFixed(2)),
+      jewels: this.jewels,
+      ballast: this.ballast.map(b => ({ id: b.id, x: Number(b.x.toFixed(2)), y: Number(b.y.toFixed(2)), z: Number(b.z.toFixed(2)) })),
       finalResults: this.finalResults,
       players: [...this.players.values()].map(p => ({
         id: p.id, name: p.name, animal: p.animal, color: p.color, hat: p.hat, isBot: p.isBot,
         x: Number(p.x.toFixed(2)), y: Number(p.y.toFixed(2)), z: Number(p.z.toFixed(2)),
         vx: Number(p.vx.toFixed(2)), vz: Number(p.vz.toFixed(2)), yaw: Number(p.yaw.toFixed(2)),
-        grounded: p.grounded, alive: p.alive, hp: Math.round(p.hp), shield: p.shield,
+        grounded: p.grounded, life: p.life, oxygen: Number(p.oxygen.toFixed(1)),
         dashing: p.dashTimer > 0, dashCd: Number(p.dashCooldown.toFixed(2)),
         bumpCd: Number(p.bumpCooldown.toFixed(2)), stunned: p.stunTimer > 0, emote: p.emote
       })),
       me: viewer ? {
         id: viewer.id,
-        alive: viewer.alive,
-        hp: Math.round(viewer.hp),
-        shield: viewer.shield,
-        inventory: viewer.inventory,
-        deckLabel: getDeckLabel(viewer.y),
-        nearCrateId,
-        ally: ally ? { id: ally.id, name: ally.name, animal: ally.animal, alive: ally.alive } : null,
-        rival: rival ? { id: rival.id, name: rival.name, animal: rival.animal, alive: rival.alive } : null
+        life: viewer.life,
+        oxygen: Number(viewer.oxygen.toFixed(1)),
+        jewels: viewer.jewels,
+        jewelScore: viewer.jewelScore,
+        deckLabel: viewer.life === 'swimming' ? '🌊 海里挣扎中' : getDeckLabel(viewer.y),
+        nearLadder,
+        saveTargetName,
+        ally: ally ? { id: ally.id, name: ally.name, life: ally.life } : null,
+        rival: rival ? { id: rival.id, name: rival.name, life: rival.life } : null
       } : null
     };
   }

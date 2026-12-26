@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SHIP, getShipHalfWidthAtZ } from '../../shared/constants.js';
+import { SHIP, BOARDING_LADDERS, getShipHalfWidthAtZ } from '../../shared/constants.js';
 
 function createWoodDeckTexture() {
   const c = document.createElement('canvas');
@@ -527,13 +527,52 @@ export function createCruiseShip(scene) {
     }
   }
 
+  // === GLOWING EMERALD BOARDING LADDERS (上船口) ===
+  const ladderBeaconRings = [];
+  const ladMat = new THREE.MeshStandardMaterial({
+    color: '#10b981', emissive: '#059669', emissiveIntensity: 0.75, roughness: 0.3
+  });
+  const rungMat = new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.4 });
+  for (const lad of BOARDING_LADDERS) {
+    const lg = new THREE.Group();
+    lg.position.set(lad.x, 0, lad.z);
+    const isStern = Math.abs(lad.z) > 22;
+    if (!isStern) lg.rotation.y = Math.PI / 2;
+
+    // Two vertical rails running from deep water (-6.2) up to the boarding deck!
+    const h = lad.boardY + 6.8;
+    const midY = (lad.boardY - 6.8) / 2;
+    const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, h, 0.18), ladMat);
+    p1.position.set(-0.65, midY, 0);
+    const p2 = p1.clone();
+    p2.position.x = 0.65;
+    lg.add(p1, p2);
+
+    // Yellow horizontal rungs
+    for (let ry = -5.5; ry <= lad.boardY; ry += 1.05) {
+      const rung = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.14, 0.14), rungMat);
+      rung.position.set(0, ry, 0);
+      lg.add(rung);
+    }
+
+    // Glowing floating water-surface ring so drowning animals spot the ladder immediately!
+    const bRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.1, 1.55, 24),
+      new THREE.MeshBasicMaterial({ color: '#34d399', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+    );
+    bRing.rotation.x = -Math.PI / 2;
+    lg.add(bRing);
+    ladderBeaconRings.push({ ring: bRing, ladder: lg });
+    shipGroup.add(lg);
+  }
+
   scene.add(shipGroup);
 
   let currentAlpha = 1.0;
 
   return {
     group: shipGroup,
-    update(time, shipRoll = 0, shipPitch = 0, localPlayerY = 0) {
+    update(time, shipRoll = 0, shipPitch = 0, localPlayerY = 0, waterLevel = SHIP.BASE_WATER_Y) {
       shipGroup.rotation.z = -shipRoll;
       shipGroup.rotation.x = shipPitch;
       shipGroup.position.y = Math.sin(time * 1.05) * 0.16;
@@ -564,8 +603,15 @@ export function createCruiseShip(scene) {
         puff.material.opacity = Math.max(0, 0.7 * (1 - t));
       }
 
+      // Keep glowing boarding ladder beacon rings riding on the live rising ocean surface!
+      for (const lb of ladderBeaconRings) {
+        lb.ring.position.y = waterLevel + 0.18;
+        const s = 1 + Math.sin(time * 5.0) * 0.16;
+        lb.ring.scale.setScalar(s);
+      }
+
       // Smooth X-ray cutaway transparency when the player descends into Tier 0 Lower Deck!
-      const targetAlpha = localPlayerY < -1.15 ? 0.24 : 1.0;
+      const targetAlpha = (localPlayerY < -1.15 && waterLevel < -1.5) ? 0.24 : 1.0;
       currentAlpha += (targetAlpha - currentAlpha) * 0.14;
       for (const mat of cutawayMats) {
         mat.opacity = currentAlpha;

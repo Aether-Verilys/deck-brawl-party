@@ -1,11 +1,12 @@
-// Shared grand 4-tier cruise ship geometry, animals, AND Lifeboat (骇浪求生桌游) constants
+// Shared geometry & Game Jam constants for 《别扶我！》(Don't Save Me!)
+// 3 interlocking systems: (1) Rising Flood (2) Real Center-of-Mass Tilt (3) Swim / Boarding / Save-or-Kick Drama
 
 export const SHIP = {
   HALF_WIDTH: 11.5,
   MIN_Z: -25.0,
   MAX_Z: 24.0,
   DECK_Y: 0,
-  WATER_Y: -6.2,
+  BASE_WATER_Y: -6.2,
   POOL: { minX: -4.0, maxX: 4.0, minZ: -3.2, maxZ: 3.4, depth: -0.35 },
   LOWER_DECK: { id: 't0_lower', minX: -9.8, maxX: 9.8, minZ: -16.5, maxZ: 20.5, y: -3.4, thickness: 0.45 },
   FLOOR_HOLES: [
@@ -63,6 +64,47 @@ export const SHIP = {
   ]
 };
 
+// 4 glowing emerald Boarding Ladders (上船口) around the cruise ship hull!
+// Swimming players can swim here and press E/Space to climb back aboard before drowning!
+export const BOARDING_LADDERS = [
+  { id: 'lad_port_mid', x: -12.1, z: -6.8, boardX: -9.6, boardZ: -6.8, boardY: 0.0 },
+  { id: 'lad_stbd_mid', x: 12.1, z: -6.8, boardX: 9.6, boardZ: -6.8, boardY: 0.0 },
+  { id: 'lad_stern_c',  x: 0.0,   z: 24.6, boardX: 0.0,  boardZ: 21.0, boardY: 3.2 },
+  { id: 'lad_port_aft', x: -12.1, z: 16.5, boardX: -9.0, boardZ: 16.5, boardY: 3.2 },
+  { id: 'lad_stbd_aft', x: 12.1,  z: 16.5, boardX: 9.0,  boardZ: 16.5, boardY: 3.2 }
+];
+
+// High-value Jewel spawn spots — densely packed in Tier 0 Lower Deck to tempt greedy players!
+export const JEWEL_SPOTS = [
+  // 0层底舱 (HIGH REWARD, FLOODED FIRST!)
+  { x: 0.0, y: -3.4, z: -12.0, value: 12 },
+  { x: -4.5, y: -3.4, z: -6.0, value: 10 },
+  { x: 4.5, y: -3.4, z: -6.0, value: 10 },
+  { x: -4.0, y: -3.4, z: 15.8, value: 10 },
+  { x: 4.0, y: -3.4, z: 15.8, value: 10 },
+  { x: 0.0, y: -3.4, z: 1.5, value: 12 },
+  // 1层主甲板
+  { x: 0.0, y: -0.35, z: 0.0, value: 10 },
+  { x: -9.4, y: 0.0, z: -1.0, value: 8 },
+  { x: 9.4, y: 0.0, z: -1.0, value: 8 },
+  // 2层观景甲板
+  { x: -6.0, y: 3.2, z: -13.0, value: 8 },
+  { x: 6.0, y: 3.2, z: -13.0, value: 8 },
+  // 3层高空 (final showdown!)
+  { x: 0.0, y: 6.0, z: 2.0, value: 15 },
+  { x: 0.0, y: 5.8, z: -20.8, value: 15 }
+];
+
+// Heavy movable Ballast Iron Crates (压舱铁箱) — push them left/right to tilt the WHOLE ship!
+export const INITIAL_BALLAST = [
+  { x: -3.2, y: 0.0, z: -6.2, mass: 3.2 },
+  { x: 3.2,  y: 0.0, z: -6.2, mass: 3.2 },
+  { x: -2.0, y: 3.2, z: -14.2, mass: 2.8 },
+  { x: 2.0,  y: 3.2, z: 18.0, mass: 2.8 },
+  { x: -1.8, y: -3.4, z: 15.0, mass: 3.5 },
+  { x: 1.8,  y: -3.4, z: 15.0, mass: 3.5 }
+];
+
 export const ANIMALS = [
   { id: 'cat', name: '小猫咪', icon: '🐱' },
   { id: 'shiba', name: '小柴犬', icon: '🐶' },
@@ -77,46 +119,19 @@ export const ANIMALS = [
 export const ANIMAL_IDS = ANIMALS.map(a => a.id);
 export const HAT_STYLES = ['sailor', 'captain', 'bucket', 'visor', 'pirate', 'crown_hat'];
 
-// Classic Lifeboat (骇浪求生桌游) Item Cards spawning across all 4 decks!
-export const ITEMS = {
-  lifebuoy: { id: 'lifebuoy', name: '救生圈', icon: '🛟', color: '#ff5a5f', score: 6, desc: '按 1/点击：给自己套上护盾（挡1次撞击）' },
-  water:    { id: 'water',    name: '淡水',   icon: '💧', color: '#38bdf8', score: 4, desc: '按 1/点击：回复 +35 体力并解渴！' },
-  jewel:    { id: 'jewel',    name: '珠宝',   icon: '💎', color: '#a855f7', score: 15, desc: '珍贵宝物！存活到救援抵达 +15 分！' },
-  oar:      { id: 'oar',      name: '船桨',   icon: '🚣', color: '#f59e0b', score: 8, desc: '按 1/点击：平息巨浪并冲刺加速！' },
-  flare:    { id: 'flare',    name: '信号弹', icon: '🧨', color: '#ef4444', score: 5, desc: '按 1/点击：引爆强力冲击波击飞周围！' }
-};
-
-export const ITEM_POOL = ['water', 'water', 'lifebuoy', 'lifebuoy', 'oar', 'jewel', 'jewel', 'flare'];
-
-// Classic Lifeboat Weather / Voyage Deck Events (cycles throughout the voyage!)
-export const WEATHER_CARDS = [
-  { id: 'calm',  name: '风平浪静', icon: '☀️', desc: '甲板补给刷新，快去四层甲板搜集物资牌！', duration: 13 },
-  { id: 'wave',  name: '侧舷骇浪', icon: '🌊', desc: '船体剧烈倾斜！去【0层底舱】避浪，或拿护盾！', duration: 12 },
-  { id: 'sun',   name: '烈日暴晒', icon: '🥵', desc: '上层甲板持续掉体力！躲进【0层底舱】或喝淡水！', duration: 12 },
-  { id: 'storm', name: '暴风骤雨', icon: '⛈️', desc: '天黑浪急，推人更远，保护好你的秘密好友！', duration: 13 }
+// 3-Act Flood Progression!
+export const FLOOD_ACTS = [
+  { act: 1, startElapsed: 0,  name: '第一幕 · 底舱淘金', sub: '底舱满地💎珠宝！趁没进水快去搬！', targetWaterY: -6.2 },
+  { act: 2, startElapsed: 26, name: '第二幕 · 底舱进水!', sub: '海水淹没 0 层底舱！快往高处逃！', targetWaterY: -1.0 },
+  { act: 3, startElapsed: 54, name: '第三幕 · 屋顶决战!', sub: '1/2 层即将沉没！挤上 3 层连桥与屋顶！', targetWaterY: 3.6 }
 ];
 
-// Supply crate spawn locations spanning ALL 4 vertical decks!
-export const CRATE_SPOTS = [
-  { x: 0.0, y: -3.4, z: -9.8 },   // 0层底舱引擎室
-  { x: -3.8, y: -3.4, z: 16.5 },  // 0层底舱船尾
-  { x: 3.8, y: -3.4, z: 16.5 },   // 0层底舱右后
-  { x: -1.8, y: -0.35, z: 0.2 },  // 1层泳池
-  { x: 9.2, y: 0.0, z: -1.2 },    // 1层右舷
-  { x: -9.2, y: 0.0, z: -1.2 },   // 1层左舷
-  { x: -5.6, y: 3.2, z: -12.6 },  // 2层船头
-  { x: 5.6, y: 3.2, z: -12.6 },   // 2层船头右
-  { x: -5.4, y: 3.2, z: 18.6 },   // 2层船尾
-  { x: 0.0, y: 5.8, z: -20.8 },   // 3层驾驶舱屋顶
-  { x: 0.0, y: 6.0, z: 2.0 }      // 3层空中连桥
-];
-
-// Lifeboat (骇浪求生) scoring constants
 export const SCORING = {
   SURVIVE_SELF: 25,
   ALLY_ALIVE: 30,
-  RIVAL_OVERBOARD: 30,
-  KNOCKOUT_BONUS: 8
+  RIVAL_DROWNED: 30,
+  SAVE_BONUS: 6,
+  KICK_BONUS: 4
 };
 
 export function getShipHalfWidthAtZ(z) {
@@ -188,7 +203,7 @@ export function getSupportHeightAt(x, z, refY, stepUp = 0.78) {
 export function getDeckLabel(y) {
   if (y >= 4.9) return '3层高空甲板';
   if (y >= 2.2) return '2层观景甲板';
-  if (y < -1.4) return '0层底舱阴凉处';
+  if (y < -1.4) return '0层底舱';
   return '1层主甲板';
 }
 
@@ -197,27 +212,30 @@ export const PLAYER_COLORS = [
   '#ff9f1c', '#4cc9f0', '#f15bb5', '#80ed99'
 ];
 
-export const EMOTES = { 1: '👋', 2: '❤️', 3: '😈', 4: '😂' };
+export const EMOTES = { 1: '👋', 2: '😇', 3: '😈', 4: '🆘' };
 
 export const PHYSICS = {
   TICK_RATE: 30,
   PLAYER_RADIUS: 0.54,
-  MOVE_SPEED: 8.2,
-  POOL_SPEED_MULT: 0.82,
+  MOVE_SPEED: 8.4,
+  SWIM_SPEED: 5.6,
+  SWIM_OXYGEN_SEC: 8.5, // Time you can struggle in water before drowning!
+  POOL_SPEED_MULT: 0.85,
   ACCEL: 28,
   GRAVITY: 26,
-  JUMP_FORCE: 10.8,
-  DASH_SPEED: 19.4,
+  JUMP_FORCE: 10.9,
+  DASH_SPEED: 19.6,
   DASH_DURATION: 0.22,
-  DASH_COOLDOWN: 1.0,
-  DASH_KNOCKBACK: 14.5,
-  BUMP_RADIUS: 3.2,
-  BUMP_KNOCKBACK: 13.0,
-  BUMP_COOLDOWN: 2.5,
-  WAVE_SLIDE_FORCE: 11.2,
-  LOOT_RANGE: 2.2,
-  MAX_INVENTORY: 3,
-  VOYAGE_DURATION: 96
+  DASH_COOLDOWN: 0.95,
+  DASH_KNOCKBACK: 15.0,
+  BUMP_RADIUS: 3.3,
+  BUMP_KNOCKBACK: 13.5,
+  BUMP_COOLDOWN: 2.3,
+  WAVE_SLIDE_FORCE: 18.0, // Strong physical coupling between ship tilt angle and sliding!
+  SAVE_RANGE: 4.8,        // Standing near edge above a swimming animal lets you SAVE them!
+  BOARD_RANGE: 3.2,       // Swimming near a green boarding ladder lets you climb aboard!
+  JEWEL_RANGE: 1.55,
+  VOYAGE_DURATION: 88
 };
 
 export const SPAWN_POINTS = [
