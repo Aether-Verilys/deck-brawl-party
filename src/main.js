@@ -269,6 +269,7 @@ function handleState(state) {
   if (meFull) {
     $('skill-dash-cd').style.transform = `scaleY(${Math.min(1, meFull.dashCd / PHYSICS.DASH_COOLDOWN)})`;
     $('skill-bump-cd').style.transform = `scaleY(${Math.min(1, meFull.bumpCd / PHYSICS.BUMP_COOLDOWN)})`;
+    $('skill-kick-cd').style.transform = `scaleY(${Math.min(1, (meFull.kickCd || 0) / 0.9)})`;
   }
 
   // Final Scoreboard

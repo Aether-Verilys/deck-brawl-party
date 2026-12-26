@@ -51,6 +51,7 @@ function makePlayer({ id, name, animal, color, hat, isBot, spawnIndex }) {
     dashTimer: 0,
     dashCooldown: 0,
     bumpCooldown: 0,
+    kickCooldown: 0,
     stunTimer: 0,
     invulnTimer: 0,
     lastHitBy: null,
@@ -240,7 +241,7 @@ export class GameRoom {
       p.jewelScore = 0;
       p.saves = 0;
       p.kicks = 0;
-      p.dashTimer = 0; p.dashCooldown = 0; p.bumpCooldown = 0;
+      p.dashTimer = 0; p.dashCooldown = 0; p.bumpCooldown = 0; p.kickCooldown = 0;
       p.stunTimer = 0; p.invulnTimer = 0.8;
       p.emote = null; p.emoteTimer = 0;
       p.clueText = null; p.clueTimer = 0;
@@ -336,20 +337,25 @@ export class GameRoom {
     }
   }
 
-  // Explicit kick helper [K] / also triggered when bumping a swimming animal!
+  // [K] Kick!
+  // - If a SWIMMING player is nearby -> kick them farther & drain -2.6s oxygen (+4 pts, 😈 clue!)
+  // - Otherwise -> melee-kick the nearest ON-DECK player or heavy ballast crate right by you!
   attemptKickNearby(playerId) {
     if (this.state !== 'playing') return false;
     const p = this.players.get(playerId);
     if (!p || p.life !== 'alive') return false;
+    if (p.kickCooldown > 0) return false;
 
+    // 1. Priority: kick a swimming player near the edge!
     for (const target of this.players.values()) {
       if (target.id === p.id || target.life !== 'swimming') continue;
       if (Math.hypot(p.x - target.x, p.z - target.z) < PHYSICS.SAVE_RANGE) {
+        p.kickCooldown = 0.85;
         const dx = target.x - p.x;
         const dz = target.z - p.z;
         const d = Math.hypot(dx, dz) || 1;
-        target.vx = (dx / d) * 14.0;
-        target.vz = (dz / d) * 14.0;
+        target.vx = (dx / d) * 14.5;
+        target.vz = (dz / d) * 14.5;
         target.oxygen = Math.max(0.2, target.oxygen - 2.6);
 
         p.kicks += 1;
@@ -362,6 +368,55 @@ export class GameRoom {
         return true;
       }
     }
+
+    // 2. Fallback: kick the nearest ON-DECK alive player within melee reach!
+    p.kickCooldown = 0.9;
+    let bestTarget = null;
+    let bestDist = 3.2;
+    for (const target of this.players.values()) {
+      if (target.id === p.id || target.life !== 'alive') continue;
+      if (Math.abs(target.y - p.y) > 1.8) continue;
+      const d = Math.hypot(target.x - p.x, target.z - p.z);
+      if (d < bestDist) { bestDist = d; bestTarget = target; }
+    }
+    if (bestTarget) {
+      const dx = bestTarget.x - p.x;
+      const dz = bestTarget.z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const kb = p.animal === 'firstmate' ? 16.0 : 13.8;
+      bestTarget.vx += (dx / d) * kb;
+      bestTarget.vz += (dz / d) * kb;
+      bestTarget.vy = Math.max(bestTarget.vy, 5.0);
+      bestTarget.grounded = false;
+      bestTarget.stunTimer = 0.25;
+      bestTarget.lastHitBy = p.id;
+      bestTarget.lastHitTime = this.time;
+      this.onEvent(this.code, 'hit', { x: bestTarget.x, y: bestTarget.y + 0.8, z: bestTarget.z });
+      this.onEvent(this.code, 'sfx', { name: 'hit' });
+      return true;
+    }
+
+    // 3. Or kick a heavy ballast crate!
+    let hitCrate = false;
+    for (const bl of this.ballast) {
+      const dx = bl.x - p.x;
+      const dz = bl.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 3.4 && Math.abs(bl.y - p.y) < 1.6 && d > 0.01) {
+        bl.vx += (dx / d) * 14.0;
+        bl.vz += (dz / d) * 14.0;
+        hitCrate = true;
+      }
+    }
+    if (hitCrate) {
+      this.onEvent(this.code, 'hit', { x: p.x + Math.sin(p.yaw), y: p.y + 0.6, z: p.z + Math.cos(p.yaw) });
+      this.onEvent(this.code, 'sfx', { name: 'boing' });
+      return true;
+    }
+
+    // 4. Tactile whiff feedback so pressing K always feels responsive!
+    this.onEvent(this.code, 'dash', { x: p.x + Math.sin(p.yaw) * 0.8, y: p.y, z: p.z + Math.cos(p.yaw) * 0.8 });
+    this.onEvent(this.code, 'sfx', { name: 'dash' });
     return false;
   }
 
@@ -623,6 +678,7 @@ export class GameRoom {
       // === ALIVE ON SHIP ===
       p.dashCooldown = Math.max(0, p.dashCooldown - dt);
       p.bumpCooldown = Math.max(0, p.bumpCooldown - dt);
+      p.kickCooldown = Math.max(0, p.kickCooldown - dt);
       p.dashTimer = Math.max(0, p.dashTimer - dt);
       p.stunTimer = Math.max(0, p.stunTimer - dt);
       p.invulnTimer = Math.max(0, p.invulnTimer - dt);
@@ -877,7 +933,7 @@ export class GameRoom {
         vx: Number(p.vx.toFixed(2)), vz: Number(p.vz.toFixed(2)), yaw: Number(p.yaw.toFixed(2)),
         grounded: p.grounded, life: p.life, oxygen: Number(p.oxygen.toFixed(1)),
         dashing: p.dashTimer > 0, dashCd: Number(p.dashCooldown.toFixed(2)),
-        bumpCd: Number(p.bumpCooldown.toFixed(2)), stunned: p.stunTimer > 0, emote: p.emote
+        bumpCd: Number(p.bumpCooldown.toFixed(2)), kickCd: Number(p.kickCooldown.toFixed(2)), stunned: p.stunTimer > 0, emote: p.emote
       })),
       me: viewer ? {
         id: viewer.id,
