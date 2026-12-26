@@ -59,7 +59,8 @@ function makePlayer({ id, name, animal, color, hat, isBot, spawnIndex }) {
     lastHitTime: 0,
     emote: null,
     emoteTimer: 0,
-    input: { moveX: 0, moveZ: 0, jump: false, dash: false, bump: false }
+    input: { moveX: 0, moveZ: 0, jump: false, dash: false, bump: false },
+    botBrain: { lastX: sp.x, lastZ: sp.z, stuckTime: 0, roamTimer: 0, roamX: 0, roamZ: 0, strafeSign: Math.random() < 0.5 ? -1 : 1 }
   };
 }
 
@@ -442,31 +443,8 @@ export class GameRoom {
     if (!p || p.life === 'drowned' || p.kickCooldown > 0) return false;
 
     // Swimming player actions: splash-slap nearby swimmers OR punch hull voxels from the water!
-    if (p.life === 'swimming') {
-      p.kickCooldown = 0.8;
-      // 1. Splash nearby swimming rival away & steal a little momentum
-      for (const target of this.players.values()) {
-        if (target.id === p.id || target.life !== 'swimming') continue;
-        const d = Math.hypot(target.x - p.x, target.z - p.z);
-        if (d < 3.6 && d > 0.01) {
-          target.vx += ((target.x - p.x) / d) * 11.0;
-          target.vz += ((target.z - p.z) / d) * 11.0;
-          target.oxygen = Math.max(0.2, target.oxygen - 1.2);
-          this.onEvent(this.code, 'splash', { x: target.x, z: target.z, y: this.waterY });
-          this.onEvent(this.code, 'sfx', { name: 'splash' });
-          return true;
-        }
-      }
-      // 2. Or punch/breach an outer waterline hull voxel right from the ocean!
-      const hitX = p.x + Math.sin(p.yaw) * 1.6;
-      const hitZ = p.z + Math.cos(p.yaw) * 1.6;
-      const hitHull = this.damageNearestVoxel(hitX, p.y, hitZ, 34, p.name, true);
-      if (hitHull) return true;
-      // 3. Splash whiff feedback
-      this.onEvent(this.code, 'splash', { x: hitX, z: hitZ, y: this.waterY });
-      this.onEvent(this.code, 'sfx', { name: 'dash' });
-      return false;
-    }
+    // STRICT RULE: NO combat/kick/punch actions allowed while in the water!
+    if (p.life !== 'alive') return false;
 
     // 1. Kick swimming player
     for (const target of this.players.values()) {
@@ -582,6 +560,55 @@ export class GameRoom {
       return;
     }
 
+    const brain = bot.botBrain || (bot.botBrain = {
+      lastX: bot.x, lastZ: bot.z, stuckTime: 0, roamTimer: 0, roamX: 0, roamZ: 0, strafeSign: Math.random() < 0.5 ? -1 : 1
+    });
+
+    // === Anti-Stuck Detector: if bot barely moved in 1.0s, force a random escape roam across the ship! ===
+    const moved = Math.hypot(bot.x - brain.lastX, bot.z - brain.lastZ);
+    if (moved < 0.35) brain.stuckTime += dt;
+    else { brain.stuckTime = 0; brain.lastX = bot.x; brain.lastZ = bot.z; }
+
+    if (brain.stuckTime > 1.0) {
+      brain.stuckTime = 0;
+      brain.roamTimer = 2.4 + Math.random() * 1.6;
+      brain.roamX = (Math.random() * 2 - 1) * 8.2;
+      brain.roamZ = (Math.random() * 2 - 1) * 16.5;
+      brain.strafeSign = -brain.strafeSign;
+      if (bot.grounded) bot.input.jump = true;
+    }
+
+    // === Boids Separation Force: prevents NPC bots from EVER piling up in a clump! ===
+    let sepX = 0, sepZ = 0;
+    for (const other of this.players.values()) {
+      if (other.id === bot.id || other.life !== 'alive' || Math.abs(other.y - bot.y) > 2.2) continue;
+      const dx = bot.x - other.x; const dz = bot.z - other.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 3.2) {
+        const push = (3.2 - d) / 3.2;
+        const ang = d > 0.01 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+        sepX += Math.cos(ang) * push * 1.8;
+        sepZ += Math.sin(ang) * push * 1.8;
+      }
+    }
+
+    if (brain.roamTimer > 0) {
+      brain.roamTimer -= dt;
+      const d = Math.hypot(brain.roamX - bot.x, brain.roamZ - bot.z) || 1;
+      bot.input.moveX = clamp((brain.roamX - bot.x) / d + sepX, -1, 1);
+      bot.input.moveZ = clamp((brain.roamZ - bot.z) / d + sepZ, -1, 1);
+      return;
+    }
+
+    // Keep safely away from edges
+    const hw = getShipHalfWidthAtZ(bot.z);
+    if (Math.abs(bot.x) > hw - 2.3 || bot.z > SHIP.MAX_Z - 2.4 || bot.z < -20.0) {
+      const d = Math.hypot(-bot.x, 2.0 - bot.z) || 1;
+      bot.input.moveX = clamp(-bot.x / d + sepX * 0.5, -1, 1);
+      bot.input.moveZ = clamp((2.0 - bot.z) / d + sepZ * 0.5, -1, 1);
+      return;
+    }
+
     for (const other of this.players.values()) {
       if (other.id === bot.id || other.life !== 'swimming') continue;
       const d = Math.hypot(other.x - bot.x, other.z - bot.z);
@@ -597,14 +624,21 @@ export class GameRoom {
       }
     }
 
-    // Bots occasionally smash deck/hull voxels near their Rival OR repair leaks near themselves!
+    // Chase rival with flanking strafe + separation so bots stay lively & spread out!
     const rival = this.players.get(bot.rivalId);
     if (rival && rival.life === 'alive') {
       const dx = rival.x - bot.x; const dz = rival.z - bot.z;
       const d = Math.hypot(dx, dz) || 1;
-      bot.input.moveX = dx / d; bot.input.moveZ = dz / d;
-      if (d < 3.6 && bot.dashCooldown <= 0 && Math.random() < 0.05) bot.input.dash = true;
+      const nx = dx / d; const nz = dz / d;
+      const strafeAmt = d < 4.8 ? 0.62 * brain.strafeSign : 0;
+      bot.input.moveX = clamp(nx - nz * strafeAmt + sepX, -1, 1);
+      bot.input.moveZ = clamp(nz + nx * strafeAmt + sepZ, -1, 1);
+      if (d < 3.8 && bot.dashCooldown <= 0 && Math.random() < 0.045) bot.input.dash = true;
+      if (d < 3.1 && bot.bumpCooldown <= 0 && Math.random() < 0.03) bot.input.bump = true;
       if (d < 3.2 && bot.kickCooldown <= 0 && Math.random() < 0.04) this.attemptKickNearby(bot.id);
+    } else if (Math.abs(sepX) > 0.1 || Math.abs(sepZ) > 0.1) {
+      bot.input.moveX = clamp(sepX, -1, 1);
+      bot.input.moveZ = clamp(sepZ, -1, 1);
     }
   }
 
@@ -705,57 +739,22 @@ export class GameRoom {
 
       if (p.life === 'swimming') {
         p.oxygen -= dt;
-        p.dashCooldown = Math.max(0, p.dashCooldown - dt);
-        p.bumpCooldown = Math.max(0, p.bumpCooldown - dt);
-        p.kickCooldown = Math.max(0, p.kickCooldown - dt);
-        p.dashTimer = Math.max(0, p.dashTimer - dt);
+        // STRICT RULE: ZERO dash/bump/kick actions in water! Only pure swimming & ladder climbing!
+        p.input.dash = false;
+        p.input.bump = false;
+        p.dashTimer = 0;
 
         const mLen = Math.hypot(p.input.moveX, p.input.moveZ);
         const mx = mLen > 1 ? p.input.moveX / mLen : p.input.moveX;
         const mz = mLen > 1 ? p.input.moveZ / mLen : p.input.moveZ;
         const swimSpd = p.animal === 'steward' ? PHYSICS.SWIM_SPEED * 1.22 : PHYSICS.SWIM_SPEED;
 
-        if (mLen > 0.05) { p.yaw = Math.atan2(mx, mz); }
-
-        // [Shift] Swim Dash Burst! Fast splash dash toward ladders or hull!
-        if (p.input.dash && p.dashCooldown <= 0) {
-          p.dashCooldown = 1.1;
-          p.dashTimer = 0.25;
-          const dx = mLen > 0.1 ? mx : Math.sin(p.yaw);
-          const dz = mLen > 0.1 ? mz : Math.cos(p.yaw);
-          p.vx = dx * 13.5;
-          p.vz = dz * 13.5;
-          this.onEvent(this.code, 'splash', { x: p.x, z: p.z, y: this.waterY });
-          this.onEvent(this.code, 'sfx', { name: 'dash' });
-        }
-        p.input.dash = false;
-
-        // [F] Water Splash Wave! Pushes nearby swimmers & splashes hull!
-        if (p.input.bump && p.bumpCooldown <= 0) {
-          p.bumpCooldown = 2.2;
-          this.onEvent(this.code, 'bump', { x: p.x, y: p.y + 0.3, z: p.z });
-          this.onEvent(this.code, 'sfx', { name: 'splash' });
-          this.damageNearestVoxel(p.x, p.y, p.z, 24, p.name, true);
-          for (const other of this.players.values()) {
-            if (other.id === p.id || other.life !== 'swimming') continue;
-            const d = Math.hypot(other.x - p.x, other.z - p.z);
-            if (d < 4.0 && d > 0.01) {
-              other.vx += ((other.x - p.x) / d) * 11.5;
-              other.vz += ((other.z - p.z) / d) * 11.5;
-            }
-          }
-        }
-        p.input.bump = false;
-
-        if (p.dashTimer <= 0) {
-          if (mLen > 0.05) {
-            p.vx += (mx * swimSpd - p.vx) * Math.min(1, dt * 6);
-            p.vz += (mz * swimSpd - p.vz) * Math.min(1, dt * 6);
-          } else {
-            p.vx *= Math.pow(0.25, dt); p.vz *= Math.pow(0.25, dt);
-          }
+        if (mLen > 0.05) {
+          p.yaw = Math.atan2(mx, mz);
+          p.vx += (mx * swimSpd - p.vx) * Math.min(1, dt * 6);
+          p.vz += (mz * swimSpd - p.vz) * Math.min(1, dt * 6);
         } else {
-          p.vx *= Math.pow(0.32, dt); p.vz *= Math.pow(0.32, dt);
+          p.vx *= Math.pow(0.25, dt); p.vz *= Math.pow(0.25, dt);
         }
 
         p.x = clamp(p.x + p.vx * dt, -17.5, 17.5);
@@ -905,11 +904,13 @@ export class GameRoom {
       for (let j = i + 1; j < alivePlayers.length; j++) {
         const a = alivePlayers[i]; const b = alivePlayers[j];
         if (Math.abs(a.y - b.y) > 1.4) continue;
-        const d = Math.hypot(b.x - a.x, b.z - a.z);
-        const minD = PHYSICS.PLAYER_RADIUS * 2;
-        if (d < minD && d > 0.0001) {
-          const nx = (b.x - a.x) / d; const nz = (b.z - a.z) / d;
-          const overlap = (minD - d) * 0.52;
+        const dx = b.x - a.x; const dz = b.z - a.z;
+        const d = Math.hypot(dx, dz);
+        const minD = PHYSICS.PLAYER_RADIUS * 2.15;
+        if (d < minD) {
+          const ang = d > 0.001 ? Math.atan2(dz, dx) : (i * 2.399 + j);
+          const nx = Math.cos(ang); const nz = Math.sin(ang);
+          const overlap = Math.min(0.6, (minD - d) * 0.58);
           a.x -= nx * overlap; a.z -= nz * overlap;
           b.x += nx * overlap; b.z += nz * overlap;
           if (a.dashTimer > 0 && b.invulnTimer <= 0) {

@@ -214,8 +214,15 @@ function handleState(state) {
     $('mini-rival').textContent = me.rival ? `${me.rival.name}${me.rival.life === 'drowned' ? ' (已出局✅)' : (me.rival.life === 'swimming' ? ' (落海快踹!)' : '')}` : '---';
     $('mini-jewels').textContent = `${me.jewels} 颗 (+${me.jewelScore}分)`;
 
+    // Visually disable ALL action skills while swimming in water (only climbing a ladder works!)
+    const inWater = me.life === 'swimming';
+    $('skill-kick').classList.toggle('disabled', inWater);
+    $('skill-dash').classList.toggle('disabled', inWater);
+    $('skill-bump').classList.toggle('disabled', inWater);
+    $('skill-interact').classList.toggle('disabled', inWater && !me.nearLadder);
+
     // Swimming Oxygen Panic Bar
-    if (me.life === 'swimming') {
+    if (inWater) {
       $('swim-alert').classList.remove('hidden');
       $('swim-text').textContent = me.nearLadder
         ? `🪜 已到绿色上船口！快按 [E] 或 [空格] 爬回甲板！（${me.oxygen.toFixed(1)}s）`
@@ -332,11 +339,15 @@ window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   const code = e.code;
   keys.add(code);
+  const me = latestState?.me;
+  const inWater = me?.life === 'swimming';
   if (code === 'Space') { e.preventDefault(); pendingJump = true; }
-  if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyJ') pendingDash = true;
-  if (code === 'KeyF') pendingBump = true;
-  if (code === 'KeyE') getTransport().emit('action_interact');
-  if (code === 'KeyK') getTransport().emit('action_kick');
+  if (!inWater) {
+    if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyJ') pendingDash = true;
+    if (code === 'KeyF') pendingBump = true;
+    if (code === 'KeyK') getTransport().emit('action_kick');
+  }
+  if (code === 'KeyE' && (!inWater || me?.nearLadder)) getTransport().emit('action_interact');
   if (code === 'Digit1') getTransport().emit('emote', 1);
   if (code === 'Digit2') getTransport().emit('emote', 2);
   if (code === 'Digit3') getTransport().emit('emote', 3);

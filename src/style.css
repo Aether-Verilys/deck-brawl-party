@@ -139,6 +139,7 @@ kbd { background: #e2e8f0; color: #0f172a; padding: 2px 5px; border-radius: 5px;
   position: relative; overflow: hidden; padding: 8px 12px; border: 1px solid rgba(255,255,255,0.22);
   display: flex; flex-direction: column; align-items: center; min-width: 78px; cursor: pointer;
 }
+.skill-pill.disabled { opacity: 0.32; pointer-events: none; filter: grayscale(1); }
 .skill-pill.highlight { border-color: #34d399; box-shadow: 0 0 18px rgba(52,211,153,0.75); }
 .skill-pill.danger { border-color: #f87171; box-shadow: 0 0 18px rgba(248,113,113,0.7); }
 .skill-cd { position: absolute; inset: 0; background: rgba(255,90,95,0.55); transform-origin: bottom; transform: scaleY(0); pointer-events: none; }
