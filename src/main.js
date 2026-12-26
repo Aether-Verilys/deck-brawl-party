@@ -80,10 +80,30 @@ function onJoined(res) {
   showScreen('lobby');
 }
 
-$('btn-quick').onclick = () => { sound.ensure(); socket.emit('quick_play', getProfilePayload(), onJoined); };
-$('btn-create').onclick = () => { sound.ensure(); socket.emit('create_room', getProfilePayload(), onJoined); };
+function ensureConnected() {
+  if (socket.connected) return true;
+  toast('⏳ 正在连接服务器，请稍候或刷新页面…', 2600);
+  socket.connect();
+  return false;
+}
+
+socket.on('connect_error', () => {
+  toast('⚠️ 服务器连接中断，正在重连…', 2600);
+});
+
+$('btn-quick').onclick = () => {
+  sound.ensure();
+  if (!ensureConnected()) return;
+  socket.emit('quick_play', getProfilePayload(), onJoined);
+};
+$('btn-create').onclick = () => {
+  sound.ensure();
+  if (!ensureConnected()) return;
+  socket.emit('create_room', getProfilePayload(), onJoined);
+};
 $('btn-join').onclick = () => {
   sound.ensure();
+  if (!ensureConnected()) return;
   const code = $('input-code').value.trim().toUpperCase();
   if (code.length < 4) { toast('请输入4位房间号'); return; }
   socket.emit('join_room', { ...getProfilePayload(), code }, onJoined);

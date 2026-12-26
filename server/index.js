@@ -48,9 +48,18 @@ function broadcastRoomState(room) {
 }
 
 const distDir = path.join(ROOT, 'dist');
-app.use(express.static(distDir));
+app.use(express.static(distDir, {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+  }
+}));
 app.get('/api/health', (req, res) => res.json({ ok: true, rooms: rooms.size }));
-app.get('*', (req, res) => res.sendFile(path.join(distDir, 'index.html')));
+app.get('*', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.sendFile(path.join(distDir, 'index.html'));
+});
 
 io.on('connection', (socket) => {
   const leaveCurrentRoom = () => {
