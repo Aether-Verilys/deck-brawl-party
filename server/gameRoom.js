@@ -1,26 +1,35 @@
 import {
   SHIP,
   PHYSICS,
-  GAME_MODES,
-  MODE_LIST,
+  TASKS,
+  ROLES,
+  EMERGENCY_BELL,
   PLAYER_COLORS,
   HAT_STYLES,
   SPAWN_POINTS,
   EMOTES,
-  isOnShipDeck,
   isInPool,
   getSupportHeightAt,
-  getDeckHeightAt,
+  getDeckLabel,
   getShipHalfWidthAtZ
 } from '../shared/constants.js';
 
 const BOT_NAMES = [
-  '大副波波', '水手阿橘', '海鸥杰克', '泡泡船员',
-  '灯塔小蓝', '珊瑚糖糖', '舵手铁柱', '鲨鱼小贝'
+  '大白鹅', '烤鸭王', '水手嘎嘎', '船长波波',
+  '侦探毛球', '小黄鸭', '厨神鹅', '海盗嘎子'
 ];
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
+}
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
 }
 
 function makePlayer({ id, name, color, hat, isBot, spawnIndex }) {
@@ -32,7 +41,7 @@ function makePlayer({ id, name, color, hat, isBot, spawnIndex }) {
     hat,
     isBot,
     x: sp.x,
-    y: sp.y !== undefined ? sp.y : getDeckHeightAt(sp.x, sp.z),
+    y: sp.y,
     z: sp.z,
     vx: 0,
     vy: 0,
@@ -40,72 +49,68 @@ function makePlayer({ id, name, color, hat, isBot, spawnIndex }) {
     yaw: Math.atan2(-sp.x, -sp.z),
     grounded: true,
     alive: true,
-    outTime: 0,
-    score: 0,
-    roundWins: 0,
-    dashTimer: 0,
-    dashCooldown: 0,
-    bumpCooldown: 0,
-    stunTimer: 0,
-    invulnTimer: 0,
-    hasCrown: false,
-    crownAccum: 0,
-    lastHitBy: null,
-    lastHitTime: 0,
+    role: 'goose', // 'goose' | 'sheriff' | 'duck'
+    tasks: [], // [{ id, done }]
+    activeTaskId: null,
+    activeTaskProgress: 0,
+    killCooldown: 10,
+    lastDeck: getDeckLabel(sp.y),
     emote: null,
     emoteTimer: 0,
-    kills: 0,
     input: {
       moveX: 0,
       moveZ: 0,
-      jump: false,
-      dash: false,
-      bump: false
+      jump: false
     },
     botBrain: {
-      decisionTimer: Math.random() * 0.4,
-      targetX: 0,
-      targetZ: 0,
-      strafeDir: Math.random() < 0.5 ? -1 : 1
+      targetX: sp.x,
+      targetZ: sp.z,
+      targetY: sp.y,
+      timer: 0,
+      taskWait: 0,
+      chatSent: false,
+      voteSent: false,
+      voteDelay: 2 + Math.random() * 6,
+      chatDelay: 1 + Math.random() * 5
     }
   };
 }
 
 export class GameRoom {
-  constructor(code, hostId, onBroadcast, onEvent) {
+  constructor(code, hostId, onEvent) {
     this.code = code;
     this.hostId = hostId;
-    this.onBroadcast = onBroadcast;
     this.onEvent = onEvent;
 
-    this.state = 'lobby'; // 'lobby' | 'countdown' | 'playing' | 'round_end' | 'podium'
-    this.mode = 'knockout';
-    this.autoRotateModes = true;
-    this.botTargetCount = 4; // total players target with bots
-    this.totalRounds = 3;
-    this.currentRound = 0;
+    this.state = 'lobby'; // 'lobby' | 'role_reveal' | 'playing' | 'meeting' | 'eject' | 'game_over'
+    this.botTargetCount = 6; // 6 players is the sweet spot for Goose Goose Duck!
+    this.duckCount = 1;
 
     this.time = 0;
     this.phaseTimer = 0;
-    this.roundTimeLeft = 90;
 
-    // Ocean wave tilt simulation
+    // Gentle ocean sway
     this.shipRoll = 0;
     this.shipPitch = 0;
-    this.waveAlert = false;
-    this.waveIntensity = 0;
-    this.nextWaveIn = 10;
-    this.waveDurationLeft = 0;
-    this.waveDirX = 1;
-    this.waveDirZ = 0;
+
+    // Sabotage (lights out blackout!)
+    this.sabotageActive = false;
+    this.sabotageTimer = 0;
+    this.sabotageCooldown = 14;
+
+    // Meeting & voting state
+    this.meetingCaller = null;
+    this.meetingReason = ''; // 'body' | 'bell'
+    this.meetingBodyDeck = '';
+    this.meetingBodyName = '';
+    this.votes = {}; // voterId -> targetId | 'skip'
+    this.chatLog = []; // [{ id, name, color, text, system }]
+    this.lastEject = null; // { name, role, color, tied, skipped }
+    this.winnerTeam = null; // 'goose' | 'duck'
+    this.winReason = '';
 
     this.players = new Map();
-    this.coins = [];
-    this.hazards = []; // bouncing giant beach balls / lifebuoys
-    this.crown = { x: 0, y: 0.9, z: 0, vx: 0, vy: 0, vz: 0, holderId: null, respawnTimer: 0 };
-    this.nextCoinId = 1;
-    this.nextHazardId = 1;
-    this.lastRoundWinner = null;
+    this.bodies = []; // [{ id, victimId, name, color, x, y, z, deck }]
     this.lastActivity = Date.now();
   }
 
@@ -117,7 +122,6 @@ export class GameRoom {
 
   addHuman(id, name, preferredColor, preferredHat) {
     this.lastActivity = Date.now();
-    // If room full of bots, remove one bot to make room
     if (this.players.size >= 8) {
       const bot = [...this.players.values()].find(p => p.isBot);
       if (bot) this.players.delete(bot.id);
@@ -133,7 +137,7 @@ export class GameRoom {
       ? preferredHat
       : HAT_STYLES[this.players.size % HAT_STYLES.length];
 
-    const cleanName = (name || '水手').toString().trim().slice(0, 12) || '水手';
+    const cleanName = (name || '大鹅').toString().trim().slice(0, 12) || '大鹅';
     const player = makePlayer({
       id,
       name: cleanName,
@@ -153,23 +157,16 @@ export class GameRoom {
   }
 
   removeHuman(id) {
-    const removed = this.players.get(id);
-    if (!removed) return;
-    if (removed.hasCrown) {
-      this.dropCrown(removed.x, removed.z, 0, 0);
-    }
     this.players.delete(id);
-
     if (this.hostId === id) {
       const nextHuman = [...this.players.values()].find(p => !p.isBot);
       this.hostId = nextHuman ? nextHuman.id : null;
     }
-
     this.syncBots();
   }
 
   syncBots() {
-    if (this.state !== 'lobby' && this.state !== 'podium') return;
+    if (this.state !== 'lobby' && this.state !== 'game_over') return;
     const humans = [...this.players.values()].filter(p => !p.isBot);
     if (humans.length === 0) return;
 
@@ -186,7 +183,7 @@ export class GameRoom {
       const usedColors = new Set([...this.players.values()].map(p => p.color));
       const color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[idx % PLAYER_COLORS.length];
       const usedNames = new Set([...this.players.values()].map(p => p.name));
-      const name = BOT_NAMES.find(n => !usedNames.has(n)) || `水手${idx + 1}`;
+      const name = BOT_NAMES.find(n => !usedNames.has(n)) || `鹅仔${idx + 1}`;
       const botId = `bot_${this.code}_${Math.random().toString(36).slice(2, 7)}`;
       const bot = makePlayer({
         id: botId,
@@ -201,19 +198,13 @@ export class GameRoom {
     }
   }
 
-  setSettings({ mode, botTargetCount, totalRounds, autoRotateModes }) {
-    if (mode && GAME_MODES[mode.toUpperCase()]) {
-      this.mode = mode.toLowerCase();
-    }
+  setSettings({ botTargetCount, duckCount }) {
     if (typeof botTargetCount === 'number') {
-      this.botTargetCount = clamp(Math.round(botTargetCount), 1, 8);
+      this.botTargetCount = clamp(Math.round(botTargetCount), 4, 8);
       this.syncBots();
     }
-    if (typeof totalRounds === 'number') {
-      this.totalRounds = clamp(Math.round(totalRounds), 1, 5);
-    }
-    if (typeof autoRotateModes === 'boolean') {
-      this.autoRotateModes = autoRotateModes;
+    if (typeof duckCount === 'number') {
+      this.duckCount = clamp(Math.round(duckCount), 1, Math.min(2, Math.floor(this.players.size / 3) || 1));
     }
     this.lastActivity = Date.now();
   }
@@ -225,8 +216,6 @@ export class GameRoom {
     p.input.moveX = clamp(Number(input.moveX) || 0, -1, 1);
     p.input.moveZ = clamp(Number(input.moveZ) || 0, -1, 1);
     if (input.jump) p.input.jump = true;
-    if (input.dash) p.input.dash = true;
-    if (input.bump) p.input.bump = true;
   }
 
   triggerEmote(playerId, emoteId) {
@@ -234,180 +223,458 @@ export class GameRoom {
     const symbol = EMOTES[emoteId];
     if (!p || !symbol) return;
     p.emote = symbol;
-    p.emoteTimer = 2.0;
-    this.onEvent(this.code, 'emote', { playerId, symbol });
+    p.emoteTimer = 2.2;
   }
 
-  startMatch(requestedMode) {
+  startMatch() {
     this.syncBots();
-    if (this.players.size < 1) return;
-    if (requestedMode && GAME_MODES[requestedMode.toUpperCase()]) {
-      this.mode = requestedMode.toLowerCase();
-    }
-    this.currentRound = 0;
-    for (const p of this.players.values()) {
-      p.roundWins = 0;
-      p.kills = 0;
-    }
-    this.startNextRound();
-  }
+    const list = [...this.players.values()];
+    if (list.length < 3) return;
 
-  startNextRound() {
-    this.currentRound += 1;
-    if (this.currentRound > 1 && this.autoRotateModes) {
-      const idx = MODE_LIST.indexOf(this.mode);
-      this.mode = MODE_LIST[(idx + 1) % MODE_LIST.length];
-    }
+    this.state = 'role_reveal';
+    this.phaseTimer = PHYSICS.ROLE_REVEAL_DURATION;
+    this.bodies = [];
+    this.votes = {};
+    this.chatLog = [];
+    this.lastEject = null;
+    this.winnerTeam = null;
+    this.winReason = '';
+    this.sabotageActive = false;
+    this.sabotageTimer = 0;
+    this.sabotageCooldown = 14;
 
-    const modeCfg = GAME_MODES[this.mode.toUpperCase()] || GAME_MODES.KNOCKOUT;
-    this.roundTimeLeft = modeCfg.duration;
-    this.state = 'countdown';
-    this.phaseTimer = 3.2;
-    this.lastRoundWinner = null;
+    // Assign roles: 1-2 Ducks, 1 Sheriff (if >= 4 players), rest Geese
+    const shuffled = shuffle(list);
+    const actualDucks = Math.min(this.duckCount, Math.max(1, Math.floor(list.length / 4) || 1));
+    shuffled.forEach((p, idx) => {
+      if (idx < actualDucks) p.role = 'duck';
+      else if (idx === actualDucks && list.length >= 4) p.role = 'sheriff';
+      else p.role = 'goose';
 
-    this.waveAlert = false;
-    this.waveIntensity = 0;
-    this.waveDurationLeft = 0;
-    this.nextWaveIn = this.mode === 'survivor' ? 5.0 : 9.0;
-    this.shipRoll = 0;
-    this.shipPitch = 0;
-
-    this.coins = [];
-    this.hazards = [];
-
-    let i = 0;
-    for (const p of this.players.values()) {
-      const sp = SPAWN_POINTS[i % SPAWN_POINTS.length];
+      const sp = SPAWN_POINTS[idx % SPAWN_POINTS.length];
       p.x = sp.x;
+      p.y = sp.y;
       p.z = sp.z;
-      p.y = sp.y !== undefined ? sp.y : getDeckHeightAt(sp.x, sp.z);
-      p.vx = 0;
-      p.vy = 0;
-      p.vz = 0;
+      p.vx = p.vy = p.vz = 0;
       p.yaw = Math.atan2(-sp.x, -sp.z);
       p.grounded = true;
       p.alive = true;
-      p.outTime = 0;
-      p.score = 0;
-      p.dashTimer = 0;
-      p.dashCooldown = 0;
-      p.bumpCooldown = 0;
-      p.stunTimer = 0;
-      p.invulnTimer = 0.6;
-      p.hasCrown = false;
-      p.crownAccum = 0;
-      p.lastHitBy = null;
-      p.lastHitTime = 0;
-      i++;
-    }
+      p.killCooldown = p.role === 'duck' ? 10 : 12;
+      p.activeTaskId = null;
+      p.activeTaskProgress = 0;
+      p.lastDeck = getDeckLabel(sp.y);
+      p.emote = null;
+      p.emoteTimer = 0;
 
-    // Mode-specific setup
-    if (this.mode === 'crown') {
-      // Spawn the golden crown dramatically on the Tier 3 Sky Bridge above the pool!
-      this.crown = { x: 0, y: 6.4, z: 1.8, vx: 0, vy: 0, vz: 0, holderId: null, respawnTimer: 0 };
-      this.spawnHazards(1);
-    } else if (this.mode === 'survivor') {
-      this.crown = { x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, holderId: null, respawnTimer: 0 };
-      for (let c = 0; c < 10; c++) this.spawnCoin();
-      this.spawnHazards(3);
-    } else {
-      this.crown = { x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, holderId: null, respawnTimer: 0 };
-      this.spawnHazards(2);
-    }
+      // Assign 4 random tasks across the 3 decks!
+      const chosenTasks = shuffle(TASKS).slice(0, 4).map(t => ({ id: t.id, done: false }));
+      p.tasks = chosenTasks;
+    });
 
     this.onEvent(this.code, 'sfx', { name: 'horn' });
-    this.onEvent(this.code, 'round_start', {
-      round: this.currentRound,
-      totalRounds: this.totalRounds,
-      mode: this.mode,
-      modeInfo: modeCfg
-    });
   }
 
   returnToLobby() {
     this.state = 'lobby';
-    this.waveAlert = false;
-    this.waveIntensity = 0;
-    this.waveDurationLeft = 0;
-    this.shipRoll = 0;
-    this.shipPitch = 0;
-    this.coins = [];
-    this.hazards = [];
-    let i = 0;
+    this.bodies = [];
+    this.sabotageActive = false;
+    this.winnerTeam = null;
+    let idx = 0;
     for (const p of this.players.values()) {
-      const sp = SPAWN_POINTS[i % SPAWN_POINTS.length];
-      p.x = sp.x;
-      p.z = sp.z;
-      p.y = sp.y !== undefined ? sp.y : getDeckHeightAt(sp.x, sp.z);
+      const sp = SPAWN_POINTS[idx % SPAWN_POINTS.length];
+      p.x = sp.x; p.y = sp.y; p.z = sp.z;
       p.vx = p.vy = p.vz = 0;
       p.alive = true;
-      p.hasCrown = false;
-      p.score = 0;
-      i++;
+      p.activeTaskId = null;
+      p.activeTaskProgress = 0;
+      idx++;
     }
     this.syncBots();
   }
 
-  spawnCoin() {
-    if (this.coins.length >= 14) return;
-    for (let tries = 0; tries < 20; tries++) {
-      const z = -9.5 + Math.random() * 23.0;
-      const hw = getShipHalfWidthAtZ(z) - 1.2;
-      const x = (Math.random() * 2 - 1) * hw;
-      if (this.collidesWithStatic(x, z, 0.9)) continue;
-      this.coins.push({
-        id: this.nextCoinId++,
-        x,
-        z,
-        y: getDeckHeightAt(x, z) + 0.65,
-        value: Math.random() < 0.18 ? 3 : 1,
-        bobPhase: Math.random() * Math.PI * 2
-      });
+  getTaskProgress() {
+    let total = 0;
+    let done = 0;
+    for (const p of this.players.values()) {
+      if (p.role === 'duck') continue;
+      for (const t of p.tasks) {
+        total += 1;
+        if (t.done) done += 1;
+      }
+    }
+    return { done, total, ratio: total > 0 ? done / total : 0 };
+  }
+
+  attemptKill(killerId) {
+    if (this.state !== 'playing') return;
+    const killer = this.players.get(killerId);
+    if (!killer || !killer.alive) return;
+    if (killer.role !== 'duck' && killer.role !== 'sheriff') return;
+    if (killer.killCooldown > 0) return;
+
+    let bestTarget = null;
+    let bestDist = PHYSICS.KILL_RANGE;
+    for (const p of this.players.values()) {
+      if (p.id === killer.id || !p.alive) continue;
+      if (killer.role === 'duck' && p.role === 'duck') continue;
+      if (Math.abs(p.y - killer.y) > 1.7) continue;
+      const d = Math.hypot(p.x - killer.x, p.z - killer.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestTarget = p;
+      }
+    }
+    if (!bestTarget) return;
+
+    killer.killCooldown = PHYSICS.KILL_COOLDOWN;
+    this.eliminateToBody(bestTarget);
+    this.onEvent(this.code, 'sfx', { name: 'hit' });
+
+    // Sheriff penalty if mistakenly shooting a good Goose!
+    if (killer.role === 'sheriff' && bestTarget.role !== 'duck') {
+      this.eliminateToBody(killer);
+    }
+
+    this.checkWinCondition();
+  }
+
+  eliminateToBody(victim) {
+    victim.alive = false;
+    victim.activeTaskId = null;
+    victim.activeTaskProgress = 0;
+    this.bodies.push({
+      id: `body_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      victimId: victim.id,
+      name: victim.name,
+      color: victim.color,
+      x: victim.x,
+      y: victim.y,
+      z: victim.z,
+      deck: getDeckLabel(victim.y)
+    });
+  }
+
+  attemptInteract(playerId) {
+    if (this.state !== 'playing') return;
+    const p = this.players.get(playerId);
+    if (!p || !p.alive) return;
+
+    // 1. Check Emergency Bell on Tier 3 Sky Bridge!
+    if (Math.hypot(p.x - EMERGENCY_BELL.x, p.z - EMERGENCY_BELL.z) < EMERGENCY_BELL.radius &&
+        Math.abs(p.y - EMERGENCY_BELL.y) < 1.6) {
+      this.callMeeting(p, 'bell', null);
       return;
     }
-  }
 
-  spawnHazards(count) {
-    for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const isLeft = i % 2 === 0;
-      this.hazards.push({
-        id: this.nextHazardId++,
-        x: isLeft ? -4.2 : 4.2,
-        z: -5 + Math.random() * 12,
-        y: 0.72,
-        vx: Math.cos(angle) * 3.8,
-        vz: Math.sin(angle) * 3.8,
-        r: 0.72,
-        kind: i % 2 === 0 ? 'beachball' : 'ring'
-      });
+    // 2. Check nearby incomplete task
+    if (p.role === 'duck') {
+      // Ducks can fake doing a task!
+      this.onEvent(this.code, 'sfx', { name: 'click' });
+      return;
+    }
+
+    for (const pt of p.tasks) {
+      if (pt.done) continue;
+      const cfg = TASKS.find(t => t.id === pt.id);
+      if (!cfg) continue;
+      if (Math.hypot(p.x - cfg.x, p.z - cfg.z) < PHYSICS.TASK_RANGE && Math.abs(p.y - cfg.y) < 1.6) {
+        p.activeTaskId = cfg.id;
+        p.activeTaskProgress = 0;
+        this.onEvent(this.code, 'sfx', { name: 'click' });
+        return;
+      }
     }
   }
 
-  dropCrown(x, z, vx = 0, vz = 0) {
-    this.crown.holderId = null;
-    this.crown.x = clamp(x, -6.5, 6.5);
-    this.crown.z = clamp(z, -9.5, 14.0);
-    this.crown.y = getDeckHeightAt(this.crown.x, this.crown.z) + 1.2;
-    this.crown.vx = vx;
-    this.crown.vy = 7.2;
-    this.crown.vz = vz;
-    for (const p of this.players.values()) p.hasCrown = false;
+  attemptReport(playerId) {
+    if (this.state !== 'playing') return;
+    const p = this.players.get(playerId);
+    if (!p || !p.alive) return;
+    for (const b of this.bodies) {
+      if (Math.hypot(p.x - b.x, p.z - b.z) < PHYSICS.REPORT_RANGE && Math.abs(p.y - b.y) < 1.8) {
+        this.callMeeting(p, 'body', b);
+        return;
+      }
+    }
   }
 
-  collidesWithStatic(x, z, r) {
-    // Pillars (check base)
-    for (const pil of SHIP.PILLARS) {
-      const dx = x - pil.x;
-      const dz = z - pil.z;
-      const minD = r + pil.r;
-      if (dx * dx + dz * dz < minD * minD) return true;
+  attemptSabotage(playerId) {
+    if (this.state !== 'playing') return;
+    const p = this.players.get(playerId);
+    if (!p || !p.alive || p.role !== 'duck') return;
+    if (this.sabotageActive || this.sabotageCooldown > 0) return;
+
+    this.sabotageActive = true;
+    this.sabotageTimer = PHYSICS.SABOTAGE_DURATION;
+    this.sabotageCooldown = PHYSICS.SABOTAGE_COOLDOWN;
+    this.onEvent(this.code, 'sfx', { name: 'wave' });
+    this.onEvent(this.code, 'toast', { text: '🌑 游轮突然停电了！小心伪装鸭！' });
+  }
+
+  callMeeting(caller, reason, body) {
+    if (this.state !== 'playing') return;
+    this.state = 'meeting';
+    this.phaseTimer = PHYSICS.MEETING_DURATION;
+    this.meetingCaller = caller.name;
+    this.meetingReason = reason;
+    this.meetingBodyDeck = body ? body.deck : '';
+    this.meetingBodyName = body ? body.name : '';
+    this.votes = {};
+    this.sabotageActive = false;
+
+    const intro = reason === 'body'
+      ? `🚨 ${caller.name} 在【${body.deck}】发现了 ${body.name} 倒下！`
+      : `🔔 ${caller.name} 敲响了三层连桥的紧急船钟！`;
+    this.chatLog = [{ id: 'sys', name: '系统', color: '#ffd166', text: intro, system: true }];
+
+    for (const p of this.players.values()) {
+      p.activeTaskId = null;
+      p.activeTaskProgress = 0;
+      p.botBrain.chatSent = false;
+      p.botBrain.voteSent = false;
+      p.botBrain.chatDelay = 1.4 + Math.random() * 6.0;
+      p.botBrain.voteDelay = 4.0 + Math.random() * 9.0;
+    }
+
+    this.onEvent(this.code, 'sfx', { name: 'horn' });
+  }
+
+  addChat(playerId, text) {
+    if (this.state !== 'meeting') return;
+    const p = this.players.get(playerId);
+    if (!p || !p.alive) return;
+    const clean = (text || '').toString().trim().slice(0, 60);
+    if (!clean) return;
+    this.chatLog.push({
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      text: clean,
+      system: false
+    });
+    if (this.chatLog.length > 40) this.chatLog.shift();
+  }
+
+  castVote(playerId, targetId) {
+    if (this.state !== 'meeting') return;
+    const voter = this.players.get(playerId);
+    if (!voter || !voter.alive) return;
+    if (this.votes[playerId]) return;
+    if (targetId !== 'skip' && (!this.players.has(targetId) || !this.players.get(targetId).alive)) return;
+
+    this.votes[playerId] = targetId;
+    this.onEvent(this.code, 'sfx', { name: 'click' });
+
+    // Check if all alive players have voted
+    const aliveCount = [...this.players.values()].filter(p => p.alive).length;
+    if (Object.keys(this.votes).length >= aliveCount) {
+      this.resolveMeetingVotes();
+    }
+  }
+
+  resolveMeetingVotes() {
+    const counts = {};
+    for (const target of Object.values(this.votes)) {
+      counts[target] = (counts[target] || 0) + 1;
+    }
+    let bestTarget = 'skip';
+    let bestCount = 0;
+    let tied = false;
+    for (const [t, c] of Object.entries(counts)) {
+      if (c > bestCount) { bestCount = c; bestTarget = t; tied = false; }
+      else if (c === bestCount) { tied = true; }
+    }
+
+    if (tied || bestTarget === 'skip' || !this.players.has(bestTarget)) {
+      this.lastEject = { name: null, role: null, color: null, tied, skipped: !tied };
+    } else {
+      const victim = this.players.get(bestTarget);
+      victim.alive = false;
+      this.lastEject = {
+        name: victim.name,
+        role: victim.role,
+        color: victim.color,
+        tied: false,
+        skipped: false
+      };
+      this.onEvent(this.code, 'sfx', { name: 'splash' });
+    }
+
+    this.bodies = [];
+    this.state = 'eject';
+    this.phaseTimer = PHYSICS.EJECT_DURATION;
+  }
+
+  checkWinCondition() {
+    const alive = [...this.players.values()].filter(p => p.alive);
+    const ducks = alive.filter(p => p.role === 'duck').length;
+    const geese = alive.filter(p => p.role !== 'duck').length;
+    const prog = this.getTaskProgress();
+
+    if (ducks === 0) {
+      this.winnerTeam = 'goose';
+      this.winReason = '所有伪装鸭已被放逐！船员鹅大获全胜！';
+      this.state = 'game_over';
+      this.onEvent(this.code, 'sfx', { name: 'victory' });
+      return true;
+    }
+    if (prog.total > 0 && prog.done >= prog.total) {
+      this.winnerTeam = 'goose';
+      this.winReason = '全部游轮任务已完成！船员鹅胜利！';
+      this.state = 'game_over';
+      this.onEvent(this.code, 'sfx', { name: 'victory' });
+      return true;
+    }
+    if (ducks >= geese) {
+      this.winnerTeam = 'duck';
+      this.winReason = '伪装鸭已经掌控了游轮！';
+      this.state = 'game_over';
+      this.onEvent(this.code, 'sfx', { name: 'victory' });
+      return true;
     }
     return false;
   }
 
+  updateBotPlaying(bot, dt) {
+    bot.input.moveX = 0;
+    bot.input.moveZ = 0;
+    bot.input.jump = false;
+    if (!bot.alive) return;
+
+    const brain = bot.botBrain;
+    if (brain.taskWait > 0) {
+      brain.taskWait -= dt;
+      return;
+    }
+
+    // 1. Report nearby body!
+    for (const b of this.bodies) {
+      if (Math.hypot(bot.x - b.x, bot.z - b.z) < 4.5 && Math.abs(bot.y - b.y) < 1.8) {
+        if (bot.role !== 'duck') {
+          const dx = b.x - bot.x;
+          const dz = b.z - bot.z;
+          const d = Math.hypot(dx, dz) || 1;
+          bot.input.moveX = dx / d;
+          bot.input.moveZ = dz / d;
+          if (d < PHYSICS.REPORT_RANGE) {
+            this.callMeeting(bot, 'body', b);
+            return;
+          }
+        }
+      }
+    }
+
+    // 2. AI Duck opportunistically knocks out a lone Goose!
+    if (bot.role === 'duck' && bot.killCooldown <= 0) {
+      let target = null;
+      let witnesses = 0;
+      for (const other of this.players.values()) {
+        if (other.id === bot.id || !other.alive) continue;
+        const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+        if (other.role !== 'duck' && d < 5.5 && Math.abs(other.y - bot.y) < 1.6) {
+          if (!target) target = other;
+          else witnesses++;
+        }
+      }
+      if (target && witnesses === 0) {
+        const dx = target.x - bot.x;
+        const dz = target.z - bot.z;
+        const d = Math.hypot(dx, dz) || 1;
+        bot.input.moveX = dx / d;
+        bot.input.moveZ = dz / d;
+        if (d < PHYSICS.KILL_RANGE - 0.25) {
+          this.attemptKill(bot.id);
+        }
+        return;
+      }
+      if (!this.sabotageActive && this.sabotageCooldown <= 0 && Math.random() < 0.004) {
+        this.attemptSabotage(bot.id);
+      }
+    }
+
+    // 3. Pick a task or wander destination across the 3 decks
+    brain.timer -= dt;
+    const dist = Math.hypot(brain.targetX - bot.x, brain.targetZ - bot.z);
+    if (brain.timer <= 0 || dist < 1.2) {
+      const nextTask = bot.tasks.find(t => !t.done);
+      if (nextTask && bot.role !== 'duck') {
+        const cfg = TASKS.find(t => t.id === nextTask.id);
+        if (cfg) {
+          brain.targetX = cfg.x;
+          brain.targetZ = cfg.z;
+          brain.targetY = cfg.y;
+          brain.timer = 7.0;
+          if (Math.hypot(bot.x - cfg.x, bot.z - cfg.z) < 1.8 && Math.abs(bot.y - cfg.y) < 1.5) {
+            nextTask.done = true;
+            brain.taskWait = 2.0;
+            this.checkWinCondition();
+            return;
+          }
+        }
+      } else {
+        const spot = TASKS[Math.floor(Math.random() * TASKS.length)];
+        brain.targetX = spot.x + (Math.random() - 0.5) * 2.5;
+        brain.targetZ = spot.z + (Math.random() - 0.5) * 2.5;
+        brain.targetY = spot.y;
+        brain.timer = 5.0;
+      }
+    }
+
+    const dx = brain.targetX - bot.x;
+    const dz = brain.targetZ - bot.z;
+    const d = Math.hypot(dx, dz) || 1;
+    bot.input.moveX = dx / d;
+    bot.input.moveZ = dz / d;
+
+    // Help bots use jump pads / hop occasionally to climb layers
+    if (brain.targetY > bot.y + 1.0 && bot.grounded && Math.random() < 0.04) {
+      bot.input.jump = true;
+    }
+  }
+
+  updateBotMeeting(bot, dt) {
+    if (!bot.alive) return;
+    const brain = bot.botBrain;
+
+    if (!brain.chatSent) {
+      brain.chatDelay -= dt;
+      if (brain.chatDelay <= 0) {
+        brain.chatSent = true;
+        const aliveOthers = [...this.players.values()].filter(p => p.alive && p.id !== bot.id);
+        const randomName = aliveOthers.length ? aliveOthers[Math.floor(Math.random() * aliveOthers.length)].name : '有人';
+        const lines = bot.role === 'duck'
+          ? [
+              `我刚刚在${bot.lastDeck}做任务呢！`,
+              `别看我，${randomName}刚刚从我旁边跑过去了`,
+              `这把信息太少了，先跳过吧？`,
+              `我发誓我是好鹅！`
+            ]
+          : [
+              `我刚刚在${bot.lastDeck}认真做任务`,
+              this.meetingBodyDeck ? `有人看到谁刚离开【${this.meetingBodyDeck}】吗？` : `大家报一下刚才所在楼层！`,
+              `我觉得 ${randomName} 有点可疑…`,
+              `不确定就先跳过，大家注意安全！`
+            ];
+        this.addChat(bot.id, lines[Math.floor(Math.random() * lines.length)]);
+      }
+    }
+
+    if (!brain.voteSent) {
+      brain.voteDelay -= dt;
+      if (brain.voteDelay <= 0) {
+        brain.voteSent = true;
+        const candidates = [...this.players.values()].filter(p => p.alive && p.id !== bot.id);
+        if (candidates.length === 0 || Math.random() < 0.42) {
+          this.castVote(bot.id, 'skip');
+        } else {
+          const pick = candidates[Math.floor(Math.random() * candidates.length)];
+          this.castVote(bot.id, pick.id);
+        }
+      }
+    }
+  }
+
   resolveStaticCollisions(p, r) {
-    // Pillars (respect pillar vertical height & base deck y!)
     for (const pil of SHIP.PILLARS) {
       const baseY = pil.y ?? 0;
       const topY = baseY + (pil.h ?? 6.0);
@@ -421,15 +688,9 @@ export class GameRoom {
         const nz = dist > 0.0001 ? dz / dist : 0;
         p.x = pil.x + nx * minD;
         p.z = pil.z + nz * minD;
-        const vn = p.vx * nx + p.vz * nz;
-        if (vn < 0) {
-          p.vx -= 1.35 * vn * nx;
-          p.vz -= 1.35 * vn * nz;
-        }
       }
     }
 
-    // Bridge cabin box (ONLY collide when BELOW its walkable roof at y = 5.0!)
     const b = SHIP.BRIDGE;
     if (p.y < b.topY - 0.55) {
       const cx = clamp(p.x, b.minX, b.maxX);
@@ -439,289 +700,111 @@ export class GameRoom {
       const dist = Math.hypot(dx, dz);
       if (dist < r) {
         if (dist > 0.0001) {
-          const nx = dx / dist;
-          const nz = dz / dist;
-          p.x = cx + nx * r;
-          p.z = cz + nz * r;
-          const vn = p.vx * nx + p.vz * nz;
-          if (vn < 0) {
-            p.vx -= 1.2 * vn * nx;
-            p.vz -= 1.2 * vn * nz;
-          }
+          p.x = cx + (dx / dist) * r;
+          p.z = cz + (dz / dist) * r;
         } else {
           p.z = b.maxZ + r;
         }
       }
     }
-
-    // Protective railings along Tier 1 (low bouncy guardrails when player is near Tier 1 deck height)
-    if (p.y < 1.05 && p.y > -0.9) {
-      for (const rail of SHIP.RAILINGS) {
-        if (rail.side === 'x') {
-          if (p.z >= rail.from && p.z <= rail.to) {
-            const diff = p.x - rail.coord;
-            if (Math.abs(diff) < r + 0.14) {
-              const pushSign = rail.coord < 0 ? 1 : -1;
-              // Only keep player inside if they came from inside
-              if (diff * pushSign >= -0.6) {
-                p.x = rail.coord + pushSign * (r + 0.14);
-                if (p.vx * pushSign < 0) p.vx = -p.vx * 0.45;
-              }
-            }
-          }
-        } else {
-          if (p.x >= rail.from && p.x <= rail.to) {
-            const diff = p.z - rail.coord;
-            if (Math.abs(diff) < r + 0.14 && diff <= 0.6) {
-              p.z = rail.coord - (r + 0.14);
-              if (p.vz > 0) p.vz = -p.vz * 0.45;
-            }
-          }
-        }
-      }
-    }
   }
 
-  updateBotAI(bot, dt) {
-    const brain = bot.botBrain;
-    brain.decisionTimer -= dt;
-    bot.input.moveX = 0;
-    bot.input.moveZ = 0;
-    bot.input.jump = false;
-    bot.input.dash = false;
-    bot.input.bump = false;
-
-    if (!bot.alive) return;
-
-    // 1. Self-preservation: stay well inside ship edges!
-    const hw = getShipHalfWidthAtZ(bot.z);
-    if (Math.abs(bot.x) > hw - 1.9 || bot.z > SHIP.MAX_Z - 2.1 || bot.z < -10.0) {
-      const tx = 0;
-      const tz = 1.5;
-      const dx = tx - bot.x;
-      const dz = tz - bot.z;
-      const d = Math.hypot(dx, dz) || 1;
-      bot.input.moveX = dx / d;
-      bot.input.moveZ = dz / d;
-      if (Math.random() < 0.04) bot.input.jump = true;
-      return;
-    }
-
-    // 2. Resist big wave tilt
-    if (this.waveIntensity > 0.35 && Math.hypot(bot.x, bot.z) > 4.5) {
-      bot.input.moveX = clamp(-this.waveDirX * 0.9 - bot.x * 0.15, -1, 1);
-      bot.input.moveZ = clamp(-this.waveDirZ * 0.9 - bot.z * 0.1, -1, 1);
-      return;
-    }
-
-    // Find nearest alive opponent
-    let nearestEnemy = null;
-    let nearestDist = Infinity;
-    for (const other of this.players.values()) {
-      if (other.id === bot.id || !other.alive) continue;
-      const d = Math.hypot(other.x - bot.x, other.z - bot.z);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearestEnemy = other;
-      }
-    }
-
-    if (this.mode === 'crown') {
-      if (bot.hasCrown) {
-        // Run away from nearest enemy
-        if (nearestEnemy) {
-          const dx = bot.x - nearestEnemy.x;
-          const dz = bot.z - nearestEnemy.z;
-          const d = Math.hypot(dx, dz) || 1;
-          bot.input.moveX = clamp(dx / d - bot.x * 0.12, -1, 1);
-          bot.input.moveZ = clamp(dz / d - (bot.z - 1.5) * 0.1, -1, 1);
-          if (nearestDist < 2.5 && bot.bumpCooldown <= 0) bot.input.bump = true;
-        }
-        return;
-      } else {
-        // Chase crown holder or dropped crown
-        const tx = this.crown.holderId && this.players.has(this.crown.holderId)
-          ? this.players.get(this.crown.holderId).x
-          : this.crown.x;
-        const tz = this.crown.holderId && this.players.has(this.crown.holderId)
-          ? this.players.get(this.crown.holderId).z
-          : this.crown.z;
-        const dx = tx - bot.x;
-        const dz = tz - bot.z;
-        const d = Math.hypot(dx, dz) || 1;
-        bot.input.moveX = dx / d;
-        bot.input.moveZ = dz / d;
-        if (d < 3.2 && this.crown.holderId && bot.dashCooldown <= 0 && Math.random() < 0.08) {
-          bot.input.dash = true;
-        }
-        return;
-      }
-    }
-
-    if (this.mode === 'survivor' && this.coins.length > 0) {
-      let bestCoin = null;
-      let bestD = Infinity;
-      for (const c of this.coins) {
-        const d = Math.hypot(c.x - bot.x, c.z - bot.z);
-        if (d < bestD) { bestD = d; bestCoin = c; }
-      }
-      if (bestCoin) {
-        const dx = bestCoin.x - bot.x;
-        const dz = bestCoin.z - bot.z;
-        const d = Math.hypot(dx, dz) || 1;
-        bot.input.moveX = dx / d;
-        bot.input.moveZ = dz / d;
-        if (nearestEnemy && nearestDist < 2.3 && bot.bumpCooldown <= 0 && Math.random() < 0.05) {
-          bot.input.bump = true;
-        }
-        return;
-      }
-    }
-
-    // Knockout mode: chase and shove opponents!
-    if (nearestEnemy) {
-      const dx = nearestEnemy.x - bot.x;
-      const dz = nearestEnemy.z - bot.z;
-      const d = Math.hypot(dx, dz) || 1;
-      bot.input.moveX = clamp(dx / d, -1, 1);
-      bot.input.moveZ = clamp(dz / d, -1, 1);
-
-      if (d < 3.6 && bot.dashCooldown <= 0 && Math.random() < 0.065) {
-        bot.input.dash = true;
-      }
-      if (d < 2.7 && bot.bumpCooldown <= 0 && Math.random() < 0.05) {
-        bot.input.bump = true;
-      }
-      if (Math.random() < 0.012 && bot.grounded) {
-        bot.input.jump = true;
-      }
-    }
+  keepOnDeck(p) {
+    // Keep geese/ducks safely inside the ship hull boundaries (social deduction, not knockout!)
+    p.z = clamp(p.z, SHIP.MIN_Z + 0.9, SHIP.MAX_Z - 0.9);
+    const hw = getShipHalfWidthAtZ(p.z) - 0.65;
+    p.x = clamp(p.x, -hw, hw);
   }
 
   step(dt) {
     this.time += dt;
+    this.shipRoll = Math.sin(this.time * 0.7) * 0.025;
+    this.shipPitch = Math.cos(this.time * 0.5) * 0.015;
 
-    // Update ocean & ship gentle rocking
-    if (this.state === 'playing') {
-      this.nextWaveIn -= dt;
-      if (this.waveDurationLeft > 0) {
-        this.waveDurationLeft -= dt;
-        this.waveIntensity = Math.min(1, this.waveIntensity + dt * 1.4);
-        this.waveAlert = false;
-        if (this.waveDurationLeft <= 0) {
-          this.nextWaveIn = this.mode === 'survivor' ? 7.5 : 11.5;
-        }
-      } else {
-        this.waveIntensity = Math.max(0, this.waveIntensity - dt * 1.2);
-        if (this.nextWaveIn <= 2.4 && this.nextWaveIn > 0) {
-          if (!this.waveAlert) {
-            this.waveAlert = true;
-            const side = Math.floor(Math.random() * 4);
-            if (side === 0) { this.waveDirX = 1; this.waveDirZ = 0; }
-            else if (side === 1) { this.waveDirX = -1; this.waveDirZ = 0; }
-            else if (side === 2) { this.waveDirX = 0.65; this.waveDirZ = 0.75; }
-            else { this.waveDirX = -0.65; this.waveDirZ = 0.75; }
-            this.onEvent(this.code, 'wave_warning', { dirX: this.waveDirX, dirZ: this.waveDirZ });
-            this.onEvent(this.code, 'sfx', { name: 'wave' });
-          }
-        }
-        if (this.nextWaveIn <= 0) {
-          this.waveDurationLeft = 4.6;
-        }
+    if (this.state === 'lobby' || this.state === 'game_over') {
+      for (const p of this.players.values()) {
+        if (p.emoteTimer > 0) { p.emoteTimer -= dt; if (p.emoteTimer <= 0) p.emote = null; }
       }
-    } else {
-      this.waveAlert = false;
-      this.waveIntensity = 0;
-    }
-
-    const ambientRoll = Math.sin(this.time * 0.75) * 0.032;
-    const ambientPitch = Math.cos(this.time * 0.55) * 0.018;
-    const targetRoll = ambientRoll + this.waveDirX * this.waveIntensity * 0.145;
-    const targetPitch = ambientPitch - this.waveDirZ * this.waveIntensity * 0.085;
-    this.shipRoll += (targetRoll - this.shipRoll) * Math.min(1, dt * 4.0);
-    this.shipPitch += (targetPitch - this.shipPitch) * Math.min(1, dt * 4.0);
-
-    // State machine
-    if (this.state === 'lobby') {
-      this.stepIdlePlayers(dt);
       return;
     }
 
-    if (this.state === 'countdown') {
+    if (this.state === 'role_reveal') {
       this.phaseTimer -= dt;
-      this.stepIdlePlayers(dt);
       if (this.phaseTimer <= 0) {
         this.state = 'playing';
-        this.onEvent(this.code, 'sfx', { name: 'go' });
       }
       return;
     }
 
-    if (this.state === 'round_end') {
+    if (this.state === 'meeting') {
+      this.phaseTimer -= dt;
+      for (const p of this.players.values()) {
+        if (p.isBot) this.updateBotMeeting(p, dt);
+      }
+      if (this.phaseTimer <= 0) {
+        this.resolveMeetingVotes();
+      }
+      return;
+    }
+
+    if (this.state === 'eject') {
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
-        if (this.currentRound >= this.totalRounds) {
-          this.state = 'podium';
-          this.phaseTimer = 10;
-          this.onEvent(this.code, 'sfx', { name: 'victory' });
-        } else {
-          this.startNextRound();
+        if (!this.checkWinCondition()) {
+          // Reset alive players around the ship & continue playing
+          let idx = 0;
+          for (const p of this.players.values()) {
+            const sp = SPAWN_POINTS[idx % SPAWN_POINTS.length];
+            p.x = sp.x; p.y = sp.y; p.z = sp.z;
+            p.vx = p.vy = p.vz = 0;
+            p.killCooldown = Math.max(p.killCooldown, 8);
+            idx++;
+          }
+          this.state = 'playing';
         }
       }
-      return;
-    }
-
-    if (this.state === 'podium') {
-      this.stepIdlePlayers(dt);
       return;
     }
 
     // === PLAYING ===
-    this.roundTimeLeft = Math.max(0, this.roundTimeLeft - dt);
-
-    // Spawn coins periodically in survivor mode
-    if (this.mode === 'survivor' && Math.random() < dt * 1.6) {
-      this.spawnCoin();
+    if (this.sabotageActive) {
+      this.sabotageTimer -= dt;
+      if (this.sabotageTimer <= 0) this.sabotageActive = false;
+    } else {
+      this.sabotageCooldown = Math.max(0, this.sabotageCooldown - dt);
     }
 
-    // Update players
     for (const p of this.players.values()) {
-      if (p.emoteTimer > 0) {
-        p.emoteTimer -= dt;
-        if (p.emoteTimer <= 0) p.emote = null;
-      }
+      if (p.emoteTimer > 0) { p.emoteTimer -= dt; if (p.emoteTimer <= 0) p.emote = null; }
+      if (p.killCooldown > 0 && p.alive) p.killCooldown = Math.max(0, p.killCooldown - dt);
 
-      if (p.isBot) this.updateBotAI(p, dt);
+      if (p.isBot) this.updateBotPlaying(p, dt);
 
-      if (!p.alive) {
-        p.outTime += dt;
-        // Respawn in crown & survivor modes
-        if ((this.mode === 'crown' || this.mode === 'survivor') && p.outTime >= 2.2) {
-          const sp = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
-          p.x = sp.x;
-          p.z = sp.z;
-          p.y = 4.2;
-          p.vx = 0; p.vy = 0; p.vz = 0;
-          p.alive = true;
-          p.grounded = false;
-          p.invulnTimer = 1.4;
-          p.stunTimer = 0;
+      // Task channeling progress
+      if (p.activeTaskId && p.alive) {
+        const cfg = TASKS.find(t => t.id === p.activeTaskId);
+        if (!cfg || Math.hypot(p.x - cfg.x, p.z - cfg.z) > PHYSICS.TASK_RANGE + 0.6 || Math.abs(p.y - cfg.y) > 1.8) {
+          p.activeTaskId = null;
+          p.activeTaskProgress = 0;
+        } else {
+          p.activeTaskProgress += dt / cfg.duration;
+          if (p.activeTaskProgress >= 1) {
+            const pt = p.tasks.find(t => t.id === cfg.id);
+            if (pt) pt.done = true;
+            p.activeTaskId = null;
+            p.activeTaskProgress = 0;
+            this.onEvent(this.code, 'sfx', { name: 'coin' });
+            this.checkWinCondition();
+          }
         }
-        continue;
       }
-
-      p.dashCooldown = Math.max(0, p.dashCooldown - dt);
-      p.bumpCooldown = Math.max(0, p.bumpCooldown - dt);
-      p.dashTimer = Math.max(0, p.dashTimer - dt);
-      p.stunTimer = Math.max(0, p.stunTimer - dt);
-      p.invulnTimer = Math.max(0, p.invulnTimer - dt);
 
       let mx = p.input.moveX;
       let mz = p.input.moveZ;
-      const mLen = Math.hypot(mx, mz);
-      if (mLen > 1) { mx /= mLen; mz /= mLen; }
+      const len = Math.hypot(mx, mz);
+      if (len > 1) { mx /= len; mz /= len; }
 
-      if (p.stunTimer <= 0 && (Math.abs(mx) > 0.05 || Math.abs(mz) > 0.05)) {
+      if (len > 0.05) {
         const targetYaw = Math.atan2(mx, mz);
         let diff = targetYaw - p.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -729,338 +812,64 @@ export class GameRoom {
         p.yaw += diff * Math.min(1, dt * 14);
       }
 
-      const inPool = isInPool(p.x, p.z) && p.y <= 0.1;
-      const maxSpeed = PHYSICS.MOVE_SPEED * (inPool ? PHYSICS.POOL_SPEED_MULT : 1.0) * (p.hasCrown ? 0.94 : 1.0);
+      const inPool = p.alive && isInPool(p.x, p.z) && p.y <= 0.1;
+      const spd = (p.alive ? PHYSICS.MOVE_SPEED : PHYSICS.GHOST_SPEED) * (inPool ? PHYSICS.POOL_SPEED_MULT : 1.0);
+      p.vx = mx * spd;
+      p.vz = mz * spd;
 
-      // Dash-shove
-      if (p.input.dash && p.dashCooldown <= 0 && p.stunTimer <= 0) {
-        p.dashCooldown = PHYSICS.DASH_COOLDOWN;
-        p.dashTimer = PHYSICS.DASH_DURATION;
-        const dx = mLen > 0.1 ? mx : Math.sin(p.yaw);
-        const dz = mLen > 0.1 ? mz : Math.cos(p.yaw);
-        p.vx = dx * PHYSICS.DASH_SPEED;
-        p.vz = dz * PHYSICS.DASH_SPEED;
-        if (p.grounded) p.vy = 2.6;
-        p.grounded = false;
-        this.onEvent(this.code, 'dash', { playerId: p.id, x: p.x, y: p.y, z: p.z });
-        this.onEvent(this.code, 'sfx', { name: 'dash' });
-      }
-      p.input.dash = false;
-
-      // Radial belly bump / wave horn
-      if (p.input.bump && p.bumpCooldown <= 0 && p.stunTimer <= 0) {
-        p.bumpCooldown = PHYSICS.BUMP_COOLDOWN;
-        this.onEvent(this.code, 'bump', { playerId: p.id, x: p.x, y: p.y, z: p.z });
-        this.onEvent(this.code, 'sfx', { name: 'bump' });
-        for (const other of this.players.values()) {
-          if (other.id === p.id || !other.alive || other.invulnTimer > 0) continue;
-          const dx = other.x - p.x;
-          const dz = other.z - p.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist < PHYSICS.BUMP_RADIUS) {
-            const nx = dist > 0.001 ? dx / dist : Math.sin(p.yaw);
-            const nz = dist > 0.001 ? dz / dist : Math.cos(p.yaw);
-            const power = PHYSICS.BUMP_KNOCKBACK * (1 - dist / (PHYSICS.BUMP_RADIUS + 1.2));
-            other.vx += nx * power;
-            other.vz += nz * power;
-            other.vy = Math.max(other.vy, 5.2);
-            other.grounded = false;
-            other.stunTimer = 0.25;
-            other.lastHitBy = p.id;
-            other.lastHitTime = this.time;
-            if (other.hasCrown) {
-              this.dropCrown(other.x, other.z, nx * 6.5, nz * 6.5);
-            }
-          }
-        }
-      }
-      p.input.bump = false;
-
-      // Jump
-      if (p.input.jump && p.grounded && p.stunTimer <= 0) {
+      if (p.input.jump && p.grounded) {
         p.vy = PHYSICS.JUMP_FORCE;
         p.grounded = false;
-        this.onEvent(this.code, 'sfx', { name: 'jump' });
+        if (p.alive) this.onEvent(this.code, 'sfx', { name: 'jump' });
       }
       p.input.jump = false;
 
-      // Movement acceleration
-      if (p.dashTimer <= 0 && p.stunTimer <= 0) {
-        p.vx += (mx * maxSpeed - p.vx) * Math.min(1, dt * (p.grounded ? PHYSICS.ACCEL / 2.2 : 5.5));
-        p.vz += (mz * maxSpeed - p.vz) * Math.min(1, dt * (p.grounded ? PHYSICS.ACCEL / 2.2 : 5.5));
-      } else {
-        // Gentle drag during dash/stun
-        p.vx *= Math.pow(0.28, dt);
-        p.vz *= Math.pow(0.28, dt);
-      }
-
-      // Apply big wave sliding force
-      if (this.waveIntensity > 0.08) {
-        const waveMult = this.mode === 'survivor' ? 1.25 : 0.92;
-        p.vx += this.waveDirX * this.waveIntensity * PHYSICS.WAVE_SLIDE_FORCE * waveMult * dt;
-        p.vz += this.waveDirZ * this.waveIntensity * PHYSICS.WAVE_SLIDE_FORCE * waveMult * dt;
-      }
-
-      // Integrate velocity
       const prevY = p.y;
       p.x += p.vx * dt;
       p.z += p.vz * dt;
       p.vy -= PHYSICS.GRAVITY * dt;
       p.y += p.vy * dt;
 
-      // Static obstacles + railings
-      this.resolveStaticCollisions(p, PHYSICS.PLAYER_RADIUS);
+      if (p.alive) this.resolveStaticCollisions(p, PHYSICS.PLAYER_RADIUS);
+      this.keepOnDeck(p);
 
-      // Multi-deck floor & ramp check (supports walking under upper decks & smoothly climbing ramps!)
       const supportY = getSupportHeightAt(p.x, p.z, prevY, 0.72);
       if (supportY !== null && p.y <= supportY && p.vy <= 0 && prevY >= supportY - 0.85) {
         p.y = supportY;
         p.vy = 0;
         p.grounded = true;
-      } else if (supportY === null || p.y > supportY + 0.14) {
+      } else if (supportY === null) {
+        p.y = Math.max(0, p.y);
+      } else if (p.y > supportY + 0.14) {
         p.grounded = false;
       }
 
-      // Check bouncy inflatable jump pads!
+      if (p.alive && p.grounded) {
+        p.lastDeck = getDeckLabel(p.y);
+      }
+
+      // Jump pads launch geese/ducks effortlessly between vertical decks!
       if (p.vy <= 2.0) {
         for (const jp of SHIP.JUMP_PADS) {
-          const d = Math.hypot(p.x - jp.x, p.z - jp.z);
-          if (d < jp.r + 0.35 && Math.abs(p.y - jp.y) < 0.75) {
+          if (Math.hypot(p.x - jp.x, p.z - jp.z) < jp.r + 0.35 && Math.abs(p.y - jp.y) < 0.75) {
             p.vy = jp.power;
             p.grounded = false;
-            this.onEvent(this.code, 'sfx', { name: 'boing' });
-            this.onEvent(this.code, 'dash', { playerId: p.id, x: jp.x, y: jp.y + 0.2, z: jp.z });
-            break;
-          }
-        }
-      }
-
-      // Fell into ocean!
-      if (p.y < SHIP.WATER_Y) {
-        p.alive = false;
-        p.outTime = 0;
-        if (p.hasCrown) {
-          this.dropCrown(0, 0, 0, 0);
-        }
-        if (p.lastHitBy && this.time - p.lastHitTime < 5.0) {
-          const attacker = this.players.get(p.lastHitBy);
-          if (attacker) {
-            attacker.kills += 1;
-            attacker.score += this.mode === 'knockout' ? 2 : 1;
-          }
-        }
-        this.onEvent(this.code, 'splash', { playerId: p.id, x: p.x, z: p.z, name: p.name });
-        this.onEvent(this.code, 'sfx', { name: 'splash' });
-      }
-
-      // Crown score tick
-      if (this.mode === 'crown' && p.hasCrown && p.alive) {
-        p.crownAccum += dt;
-        if (p.crownAccum >= 0.5) {
-          p.crownAccum -= 0.5;
-          p.score += 1;
-        }
-      }
-    }
-
-    // Player vs player collisions & dash knockback
-    const alivePlayers = [...this.players.values()].filter(p => p.alive);
-    for (let i = 0; i < alivePlayers.length; i++) {
-      for (let j = i + 1; j < alivePlayers.length; j++) {
-        const a = alivePlayers[i];
-        const b = alivePlayers[j];
-        if (Math.abs(a.y - b.y) > 1.35) continue;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const dist = Math.hypot(dx, dz);
-        const minD = PHYSICS.PLAYER_RADIUS * 2;
-        if (dist < minD && dist > 0.0001) {
-          const nx = dx / dist;
-          const nz = dz / dist;
-          const overlap = (minD - dist) * 0.52;
-          a.x -= nx * overlap;
-          a.z -= nz * overlap;
-          b.x += nx * overlap;
-          b.z += nz * overlap;
-
-          // Dash hit check
-          if (a.dashTimer > 0 && b.invulnTimer <= 0) {
-            b.vx = nx * PHYSICS.DASH_KNOCKBACK;
-            b.vz = nz * PHYSICS.DASH_KNOCKBACK;
-            b.vy = 5.4;
-            b.grounded = false;
-            b.stunTimer = 0.28;
-            b.lastHitBy = a.id;
-            b.lastHitTime = this.time;
-            a.dashTimer = 0;
-            a.vx *= -0.2;
-            a.vz *= -0.2;
-            if (b.hasCrown) this.dropCrown(b.x, b.z, nx * 6.0, nz * 6.0);
-            this.onEvent(this.code, 'hit', { x: (a.x + b.x) / 2, y: a.y + 0.8, z: (a.z + b.z) / 2 });
-            this.onEvent(this.code, 'sfx', { name: 'hit' });
-          } else if (b.dashTimer > 0 && a.invulnTimer <= 0) {
-            a.vx = -nx * PHYSICS.DASH_KNOCKBACK;
-            a.vz = -nz * PHYSICS.DASH_KNOCKBACK;
-            a.vy = 5.4;
-            a.grounded = false;
-            a.stunTimer = 0.28;
-            a.lastHitBy = b.id;
-            a.lastHitTime = this.time;
-            b.dashTimer = 0;
-            b.vx *= -0.2;
-            b.vz *= -0.2;
-            if (a.hasCrown) this.dropCrown(a.x, a.z, -nx * 6.0, -nz * 6.0);
-            this.onEvent(this.code, 'hit', { x: (a.x + b.x) / 2, y: b.y + 0.8, z: (a.z + b.z) / 2 });
-            this.onEvent(this.code, 'sfx', { name: 'hit' });
-          } else {
-            // Soft elastic bump
-            const relVx = b.vx - a.vx;
-            const relVz = b.vz - a.vz;
-            const vn = relVx * nx + relVz * nz;
-            if (vn < 0) {
-              const imp = -vn * 0.65;
-              a.vx -= nx * imp;
-              a.vz -= nz * imp;
-              b.vx += nx * imp;
-              b.vz += nz * imp;
-            }
-          }
-        }
-      }
-    }
-
-    // Update bouncing deck hazards (beach balls / swim rings)
-    for (const h of this.hazards) {
-      h.vx += this.waveDirX * this.waveIntensity * 3.8 * dt;
-      h.vz += this.waveDirZ * this.waveIntensity * 3.8 * dt;
-      const spd = Math.hypot(h.vx, h.vz);
-      if (spd > 6.4) { h.vx = (h.vx / spd) * 6.4; h.vz = (h.vz / spd) * 6.4; }
-      if (spd < 2.5) { h.vx *= 1.02; h.vz *= 1.02; }
-
-      h.x += h.vx * dt;
-      h.z += h.vz * dt;
-      const hw = getShipHalfWidthAtZ(h.z) - h.r;
-      if (Math.abs(h.x) > hw) { h.x = Math.sign(h.x) * hw; h.vx *= -0.95; }
-      if (h.z > SHIP.MAX_Z - h.r) { h.z = SHIP.MAX_Z - h.r; h.vz *= -0.95; }
-      if (h.z < -10.5 + h.r) { h.z = -10.5 + h.r; h.vz *= -0.95; }
-      h.y = (getSupportHeightAt(h.x, h.z, 0.4, 0.5) ?? 0) + h.r * 0.85;
-
-      // Bounce off players
-      for (const p of alivePlayers) {
-        const dx = p.x - h.x;
-        const dz = p.z - h.z;
-        const d = Math.hypot(dx, dz);
-        const minD = h.r + PHYSICS.PLAYER_RADIUS;
-        if (d < minD && d > 0.001) {
-          const nx = dx / d;
-          const nz = dz / d;
-          p.vx += nx * 8.5;
-          p.vz += nz * 8.5;
-          p.vy = Math.max(p.vy, 3.6);
-          h.vx -= nx * 3.5;
-          h.vz -= nz * 3.5;
-          this.onEvent(this.code, 'sfx', { name: 'boing' });
-        }
-      }
-    }
-
-    // Update coins
-    if (this.mode === 'survivor') {
-      for (let i = this.coins.length - 1; i >= 0; i--) {
-        const c = this.coins[i];
-        c.bobPhase += dt * 4;
-        for (const p of alivePlayers) {
-          if (Math.hypot(p.x - c.x, p.z - c.z) < 1.15 && Math.abs(p.y - c.y) < 1.5) {
-            p.score += c.value;
-            this.coins.splice(i, 1);
-            this.onEvent(this.code, 'sfx', { name: 'coin' });
+            if (p.alive) this.onEvent(this.code, 'sfx', { name: 'boing' });
             break;
           }
         }
       }
     }
-
-    // Update crown
-    if (this.mode === 'crown') {
-      if (this.crown.holderId) {
-        const holder = this.players.get(this.crown.holderId);
-        if (!holder || !holder.alive) {
-          this.dropCrown(0, 0, 0, 0);
-        } else {
-          this.crown.x = holder.x;
-          this.crown.y = holder.y + 1.95;
-          this.crown.z = holder.z;
-        }
-      } else {
-        this.crown.x += this.crown.vx * dt;
-        this.crown.z += this.crown.vz * dt;
-        this.crown.vy -= 18 * dt;
-        this.crown.y += this.crown.vy * dt;
-        this.crown.vx *= Math.pow(0.18, dt);
-        this.crown.vz *= Math.pow(0.18, dt);
-        const deckY = getDeckHeightAt(this.crown.x, this.crown.z) + 0.7;
-        if (!isOnShipDeck(this.crown.x, this.crown.z, -0.5)) {
-          this.crown.x = 0; this.crown.z = 0; this.crown.y = 2.5;
-          this.crown.vx = 0; this.crown.vy = 0; this.crown.vz = 0;
-        } else if (this.crown.y < deckY) {
-          this.crown.y = deckY;
-          this.crown.vy = Math.abs(this.crown.vy) > 1.5 ? -this.crown.vy * 0.45 : 0;
-        }
-        // Pickup check
-        for (const p of alivePlayers) {
-          if (Math.hypot(p.x - this.crown.x, p.z - this.crown.z) < 1.15 && Math.abs(p.y + 0.6 - this.crown.y) < 1.4) {
-            this.crown.holderId = p.id;
-            p.hasCrown = true;
-            this.onEvent(this.code, 'sfx', { name: 'crown' });
-            break;
-          }
-        }
-      }
-    }
-
-    // Round end checks
-    if (this.mode === 'knockout') {
-      if (alivePlayers.length <= 1 || this.roundTimeLeft <= 0) {
-        this.finishRound(alivePlayers[0] || null);
-      }
-    } else if (this.roundTimeLeft <= 0) {
-      const sorted = [...this.players.values()].sort((a, b) => b.score - a.score);
-      this.finishRound(sorted[0] || null);
-    }
   }
 
-  stepIdlePlayers(dt) {
-    for (const p of this.players.values()) {
-      const sy = getSupportHeightAt(p.x, p.z, p.y, 0.8);
-      if (sy !== null) p.y = sy;
-      if (p.emoteTimer > 0) {
-        p.emoteTimer -= dt;
-        if (p.emoteTimer <= 0) p.emote = null;
-      }
-    }
-  }
+  getSnapshotFor(viewerId) {
+    const viewer = this.players.get(viewerId);
+    const viewerIsDuck = viewer?.role === 'duck';
+    const revealAll = this.state === 'game_over';
 
-  finishRound(winner) {
-    this.state = 'round_end';
-    this.phaseTimer = 4.2;
-    this.waveAlert = false;
-    this.waveIntensity = 0;
-    if (winner) {
-      winner.roundWins += 1;
-      this.lastRoundWinner = { id: winner.id, name: winner.name, color: winner.color, score: winner.score };
-    } else {
-      this.lastRoundWinner = null;
-    }
-    this.onEvent(this.code, 'sfx', { name: 'victory' });
-    this.onEvent(this.code, 'round_end', {
-      winner: this.lastRoundWinner,
-      mode: this.mode
-    });
-  }
-
-  getSnapshot() {
     const players = [];
     for (const p of this.players.values()) {
+      const canSeeRole = revealAll || p.id === viewerId || (viewerIsDuck && p.role === 'duck');
       players.push({
         id: p.id,
         name: p.name,
@@ -1075,48 +884,87 @@ export class GameRoom {
         yaw: Number(p.yaw.toFixed(2)),
         grounded: p.grounded,
         alive: p.alive,
-        score: p.score,
-        roundWins: p.roundWins,
-        kills: p.kills,
-        hasCrown: p.hasCrown,
-        dashing: p.dashTimer > 0,
-        dashCd: Number(p.dashCooldown.toFixed(2)),
-        bumpCd: Number(p.bumpCooldown.toFixed(2)),
-        stunned: p.stunTimer > 0,
+        role: canSeeRole ? p.role : null,
+        voted: Boolean(this.votes[p.id]),
         emote: p.emote
       });
+    }
+
+    // Nearby context hints for local player's action buttons
+    let nearTaskId = null;
+    let nearBody = false;
+    let nearBell = false;
+    let nearKillTarget = false;
+    if (viewer && viewer.alive && this.state === 'playing') {
+      if (Math.hypot(viewer.x - EMERGENCY_BELL.x, viewer.z - EMERGENCY_BELL.z) < EMERGENCY_BELL.radius &&
+          Math.abs(viewer.y - EMERGENCY_BELL.y) < 1.6) {
+        nearBell = true;
+      }
+      for (const b of this.bodies) {
+        if (Math.hypot(viewer.x - b.x, viewer.z - b.z) < PHYSICS.REPORT_RANGE && Math.abs(viewer.y - b.y) < 1.8) {
+          nearBody = true;
+          break;
+        }
+      }
+      if (viewer.role !== 'duck') {
+        for (const pt of viewer.tasks) {
+          if (pt.done) continue;
+          const cfg = TASKS.find(t => t.id === pt.id);
+          if (cfg && Math.hypot(viewer.x - cfg.x, viewer.z - cfg.z) < PHYSICS.TASK_RANGE && Math.abs(viewer.y - cfg.y) < 1.6) {
+            nearTaskId = cfg.id;
+            break;
+          }
+        }
+      }
+      if (viewer.role === 'duck' || viewer.role === 'sheriff') {
+        for (const other of this.players.values()) {
+          if (other.id === viewer.id || !other.alive) continue;
+          if (viewer.role === 'duck' && other.role === 'duck') continue;
+          if (Math.hypot(other.x - viewer.x, other.z - viewer.z) < PHYSICS.KILL_RANGE && Math.abs(other.y - viewer.y) < 1.7) {
+            nearKillTarget = true;
+            break;
+          }
+        }
+      }
     }
 
     return {
       code: this.code,
       hostId: this.hostId,
       state: this.state,
-      mode: this.mode,
-      autoRotateModes: this.autoRotateModes,
       botTargetCount: this.botTargetCount,
-      totalRounds: this.totalRounds,
-      currentRound: this.currentRound,
+      duckCount: this.duckCount,
       phaseTimer: Number(this.phaseTimer.toFixed(1)),
-      roundTimeLeft: Number(this.roundTimeLeft.toFixed(1)),
       shipRoll: Number(this.shipRoll.toFixed(4)),
       shipPitch: Number(this.shipPitch.toFixed(4)),
-      waveAlert: this.waveAlert,
-      waveIntensity: Number(this.waveIntensity.toFixed(2)),
-      waveDirX: this.waveDirX,
-      waveDirZ: this.waveDirZ,
-      lastRoundWinner: this.lastRoundWinner,
+      sabotageActive: this.sabotageActive,
+      sabotageTimer: Number(this.sabotageTimer.toFixed(1)),
+      sabotageCooldown: Number(this.sabotageCooldown.toFixed(1)),
+      taskProgress: this.getTaskProgress(),
+      meetingCaller: this.meetingCaller,
+      meetingReason: this.meetingReason,
+      meetingBodyDeck: this.meetingBodyDeck,
+      meetingBodyName: this.meetingBodyName,
+      chatLog: this.chatLog,
+      lastEject: this.lastEject,
+      winnerTeam: this.winnerTeam,
+      winReason: this.winReason,
       players,
-      coins: this.coins.map(c => ({
-        id: c.id, x: Number(c.x.toFixed(2)), y: Number(c.y.toFixed(2)), z: Number(c.z.toFixed(2)), value: c.value
-      })),
-      hazards: this.hazards.map(h => ({
-        id: h.id, x: Number(h.x.toFixed(2)), y: Number(h.y.toFixed(2)), z: Number(h.z.toFixed(2)), r: h.r, kind: h.kind
-      })),
-      crown: this.mode === 'crown' ? {
-        x: Number(this.crown.x.toFixed(2)),
-        y: Number(this.crown.y.toFixed(2)),
-        z: Number(this.crown.z.toFixed(2)),
-        holderId: this.crown.holderId
+      bodies: this.bodies,
+      me: viewer ? {
+        id: viewer.id,
+        role: viewer.role,
+        roleInfo: ROLES[viewer.role],
+        alive: viewer.alive,
+        tasks: viewer.tasks,
+        activeTaskId: viewer.activeTaskId,
+        activeTaskProgress: Number(viewer.activeTaskProgress.toFixed(2)),
+        killCooldown: Number(viewer.killCooldown.toFixed(1)),
+        deckLabel: getDeckLabel(viewer.y),
+        nearTaskId,
+        nearBody,
+        nearBell,
+        nearKillTarget
       } : null
     };
   }
