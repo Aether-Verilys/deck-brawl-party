@@ -42,15 +42,12 @@ function activateLocalMode(reasonText) {
   return localAdapter;
 }
 
-const savedName = localStorage.getItem('dsm_name') || `团子${Math.floor(Math.random() * 90 + 10)}`;
-let selectedAnimal = localStorage.getItem('dsm_animal') || ANIMALS[0].id;
+let selectedAnimal = localStorage.getItem('dsm_prof') || ANIMALS[0].id;
 let selectedColor = localStorage.getItem('dsm_color') || PLAYER_COLORS[0];
-let selectedHat = localStorage.getItem('dsm_hat') || HAT_STYLES[0];
 let currentRoomCode = null;
 let myId = null;
 let latestState = null;
 
-$('input-name').value = savedName;
 const roomFromUrl = new URLSearchParams(window.location.search).get('room');
 if (roomFromUrl) $('input-code').value = roomFromUrl.toUpperCase().slice(0, 4);
 
@@ -80,7 +77,7 @@ function renderPickers() {
     chip.textContent = `${a.icon} ${a.name}`;
     chip.onclick = () => {
       selectedAnimal = a.id;
-      localStorage.setItem('dsm_animal', a.id);
+      localStorage.setItem('dsm_prof', a.id);
       sound.play('click');
       renderPickers();
     };
@@ -98,22 +95,12 @@ function renderPickers() {
     sw.onclick = () => { selectedColor = col; localStorage.setItem('dsm_color', col); sound.play('click'); renderPickers(); };
     cp.appendChild(sw);
   });
-
-  const hp = $('hat-picker'); hp.innerHTML = '';
-  HAT_STYLES.forEach((hat) => {
-    const chip = document.createElement('button');
-    chip.className = 'hat-chip' + (hat === selectedHat ? ' selected' : '');
-    chip.textContent = HAT_LABELS[hat] || hat;
-    chip.onclick = () => { selectedHat = hat; localStorage.setItem('dsm_hat', hat); sound.play('click'); renderPickers(); };
-    hp.appendChild(chip);
-  });
 }
 renderPickers();
 
 function getProfilePayload() {
-  const name = $('input-name').value.trim() || '小动物';
-  localStorage.setItem('dsm_name', name);
-  return { name, animal: selectedAnimal, color: selectedColor, hat: selectedHat };
+  const prof = ANIMALS.find(a => a.id === selectedAnimal) || ANIMALS[0];
+  return { name: prof.name, animal: selectedAnimal, color: selectedColor, hat: 'sailor' };
 }
 
 function onJoined(res) {
@@ -213,7 +200,6 @@ function handleState(state) {
         <div style="display:flex;gap:4px">
           ${p.id === state.hostId ? '<span class="tag host">房主</span>' : ''}
           ${p.isBot ? '<span class="tag bot">AI</span>' : ''}
-          <span class="tag">${HAT_LABELS[p.hat] || ''}</span>
         </div>
       `;
       list.appendChild(row);

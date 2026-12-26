@@ -178,7 +178,7 @@ export class GameClient {
       entry.setEnemyMate(isRival);
       entry.setEmote(p.emote || null);
 
-      // Pulsing splash ripple under SWIMMING animals so everyone spots who needs saving / kicking!
+      // Pulsing splash ripple under SWIMMING characters so everyone spots who needs saving / kicking!
       let ripple = this.swimRipples.get(p.id);
       if (p.life === 'swimming') {
         if (!ripple) {
@@ -368,6 +368,16 @@ export class GameClient {
       while (diff < -Math.PI) diff += Math.PI * 2;
       entry.root.rotation.y += diff * Math.min(1, dt * 14);
 
+      if (entry.label) {
+        const bob = Math.sin(time * 3.2 + id.length) * 0.08;
+        entry.label.position.y = (entry.labelBaseY || 2.52) + bob;
+        if (p.life === 'swimming') {
+          const pulse = 1.0 + Math.sin(time * 10) * 0.12;
+          entry.label.scale.set(2.35 * pulse, 0.62 * pulse, 1);
+        } else {
+          entry.label.scale.set(2.35, 0.62, 1);
+        }
+      }
       if (p.life === 'swimming') {
         // Frantic swimming flail!
         const flail = Math.sin(time * 18 + id.length);

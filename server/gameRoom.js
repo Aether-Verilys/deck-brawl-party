@@ -118,9 +118,12 @@ export class GameRoom {
     }
 
     const usedColors = new Set([...this.players.values()].map(p => p.color));
-    const animal = preferredAnimal && ANIMAL_IDS.includes(preferredAnimal)
-      ? preferredAnimal
-      : ANIMAL_IDS[this.players.size % ANIMAL_IDS.length];
+    const usedProfs = new Set([...this.players.values()].map(p => p.animal));
+    // Assign requested profession if free, otherwise pick the first available profession so every crew role is unique!
+    let animal = preferredAnimal && ANIMAL_IDS.includes(preferredAnimal) ? preferredAnimal : null;
+    if (!animal || usedProfs.has(animal)) {
+      animal = ANIMAL_IDS.find(a => !usedProfs.has(a)) || ANIMAL_IDS[this.players.size % ANIMAL_IDS.length];
+    }
     const color = preferredColor && PLAYER_COLORS.includes(preferredColor)
       ? preferredColor
       : (PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[this.players.size % PLAYER_COLORS.length]);
@@ -128,7 +131,9 @@ export class GameRoom {
       ? preferredHat
       : HAT_STYLES[this.players.size % HAT_STYLES.length];
 
-    const cleanName = (name || '小动物').toString().trim().slice(0, 12) || '小动物';
+    // Display name IS directly the profession name! (No custom nickname needed!)
+    const profMeta = ANIMALS.find(a => a.id === animal);
+    const cleanName = profMeta ? profMeta.name : '船员';
     const player = makePlayer({ id, name: cleanName, animal, color, hat, isBot: false, spawnIndex: this.players.size });
     this.players.set(id, player);
 
@@ -167,7 +172,7 @@ export class GameRoom {
       const aMeta = ANIMALS.find(a => a.id === animal);
       const botId = `bot_${this.code}_${Math.random().toString(36).slice(2, 7)}`;
       const bot = makePlayer({
-        id: botId, name: aMeta ? aMeta.name : `动物${idx + 1}`,
+        id: botId, name: aMeta ? aMeta.name : `船员${idx + 1}`,
         animal, color, hat: HAT_STYLES[idx % HAT_STYLES.length], isBot: true, spawnIndex: idx
       });
       this.players.set(botId, bot);
