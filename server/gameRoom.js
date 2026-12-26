@@ -319,17 +319,19 @@ export class GameRoom {
     return best;
   }
 
-  // Damage the nearest intact VOXEL right on YOUR deck level (never hits hidden floor underneath!)
-  damageNearestVoxel(x, y, z, amount, attackerName = '') {
+  // Damage the nearest intact VOXEL right on YOUR deck level (or waterline hull from water!)
+  damageNearestVoxel(x, y, z, amount, attackerName = '', hullFromWater = false) {
     let best = null;
     let bestScore = Infinity;
     for (const v of this.voxels.values()) {
       if (v.destroyed) continue;
+      if (hullFromWater && v.kind !== 'hull') continue;
       const dy = Math.abs(y - v.y);
-      if (dy > 2.6) continue; // Only break blocks you can actually reach on this level!
+      if (!hullFromWater && dy > 2.6) continue;
+      if (hullFromWater && dy > 6.5) continue;
       const d = Math.hypot(x - v.x, z - v.z);
       if (d > BUOYANCY.BREAK_RANGE) continue;
-      const score = d + dy * 1.4;
+      const score = d + dy * (hullFromWater ? 0.25 : 1.4);
       if (score < bestScore) { bestScore = score; best = v; }
     }
     if (!best) return null;
@@ -398,6 +400,19 @@ export class GameRoom {
           return;
         }
       }
+      // Or scramble straight back into 0层底舱 through any breached waterline hull voxel!
+      for (const v of this.voxels.values()) {
+        if (v.kind === 'hull' && v.destroyed && Math.hypot(p.x - v.x, p.z - v.z) < 3.6) {
+          p.x = v.x * 0.78; p.z = v.z * 0.86; p.y = -2.6;
+          p.vx = 0; p.vy = 4.2; p.vz = 0;
+          p.life = 'alive';
+          p.oxygen = p.animal === 'cook' ? PHYSICS.SWIM_OXYGEN_SEC + 2.0 : PHYSICS.SWIM_OXYGEN_SEC;
+          p.invulnTimer = 1.2;
+          this.onEvent(this.code, 'sfx', { name: 'jump' });
+          this.emitToast(`🪜 ${p.name} 从船舷破洞钻回了底舱`, 'climb', 2200);
+          return;
+        }
+      }
       return;
     }
 
@@ -424,7 +439,34 @@ export class GameRoom {
   attemptKickNearby(playerId) {
     if (this.state !== 'playing') return false;
     const p = this.players.get(playerId);
-    if (!p || p.life !== 'alive' || p.kickCooldown > 0) return false;
+    if (!p || p.life === 'drowned' || p.kickCooldown > 0) return false;
+
+    // Swimming player actions: splash-slap nearby swimmers OR punch hull voxels from the water!
+    if (p.life === 'swimming') {
+      p.kickCooldown = 0.8;
+      // 1. Splash nearby swimming rival away & steal a little momentum
+      for (const target of this.players.values()) {
+        if (target.id === p.id || target.life !== 'swimming') continue;
+        const d = Math.hypot(target.x - p.x, target.z - p.z);
+        if (d < 3.6 && d > 0.01) {
+          target.vx += ((target.x - p.x) / d) * 11.0;
+          target.vz += ((target.z - p.z) / d) * 11.0;
+          target.oxygen = Math.max(0.2, target.oxygen - 1.2);
+          this.onEvent(this.code, 'splash', { x: target.x, z: target.z, y: this.waterY });
+          this.onEvent(this.code, 'sfx', { name: 'splash' });
+          return true;
+        }
+      }
+      // 2. Or punch/breach an outer waterline hull voxel right from the ocean!
+      const hitX = p.x + Math.sin(p.yaw) * 1.6;
+      const hitZ = p.z + Math.cos(p.yaw) * 1.6;
+      const hitHull = this.damageNearestVoxel(hitX, p.y, hitZ, 34, p.name, true);
+      if (hitHull) return true;
+      // 3. Splash whiff feedback
+      this.onEvent(this.code, 'splash', { x: hitX, z: hitZ, y: this.waterY });
+      this.onEvent(this.code, 'sfx', { name: 'dash' });
+      return false;
+    }
 
     // 1. Kick swimming player
     for (const target of this.players.values()) {
@@ -663,17 +705,68 @@ export class GameRoom {
 
       if (p.life === 'swimming') {
         p.oxygen -= dt;
+        p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+        p.bumpCooldown = Math.max(0, p.bumpCooldown - dt);
+        p.kickCooldown = Math.max(0, p.kickCooldown - dt);
+        p.dashTimer = Math.max(0, p.dashTimer - dt);
+
         const mLen = Math.hypot(p.input.moveX, p.input.moveZ);
         const mx = mLen > 1 ? p.input.moveX / mLen : p.input.moveX;
         const mz = mLen > 1 ? p.input.moveZ / mLen : p.input.moveZ;
         const swimSpd = p.animal === 'steward' ? PHYSICS.SWIM_SPEED * 1.22 : PHYSICS.SWIM_SPEED;
-        if (mLen > 0.05) { p.yaw = Math.atan2(mx, mz); p.vx += (mx * swimSpd - p.vx) * Math.min(1, dt * 6); p.vz += (mz * swimSpd - p.vz) * Math.min(1, dt * 6); }
-        else { p.vx *= Math.pow(0.25, dt); p.vz *= Math.pow(0.25, dt); }
+
+        if (mLen > 0.05) { p.yaw = Math.atan2(mx, mz); }
+
+        // [Shift] Swim Dash Burst! Fast splash dash toward ladders or hull!
+        if (p.input.dash && p.dashCooldown <= 0) {
+          p.dashCooldown = 1.1;
+          p.dashTimer = 0.25;
+          const dx = mLen > 0.1 ? mx : Math.sin(p.yaw);
+          const dz = mLen > 0.1 ? mz : Math.cos(p.yaw);
+          p.vx = dx * 13.5;
+          p.vz = dz * 13.5;
+          this.onEvent(this.code, 'splash', { x: p.x, z: p.z, y: this.waterY });
+          this.onEvent(this.code, 'sfx', { name: 'dash' });
+        }
+        p.input.dash = false;
+
+        // [F] Water Splash Wave! Pushes nearby swimmers & splashes hull!
+        if (p.input.bump && p.bumpCooldown <= 0) {
+          p.bumpCooldown = 2.2;
+          this.onEvent(this.code, 'bump', { x: p.x, y: p.y + 0.3, z: p.z });
+          this.onEvent(this.code, 'sfx', { name: 'splash' });
+          this.damageNearestVoxel(p.x, p.y, p.z, 24, p.name, true);
+          for (const other of this.players.values()) {
+            if (other.id === p.id || other.life !== 'swimming') continue;
+            const d = Math.hypot(other.x - p.x, other.z - p.z);
+            if (d < 4.0 && d > 0.01) {
+              other.vx += ((other.x - p.x) / d) * 11.5;
+              other.vz += ((other.z - p.z) / d) * 11.5;
+            }
+          }
+        }
+        p.input.bump = false;
+
+        if (p.dashTimer <= 0) {
+          if (mLen > 0.05) {
+            p.vx += (mx * swimSpd - p.vx) * Math.min(1, dt * 6);
+            p.vz += (mz * swimSpd - p.vz) * Math.min(1, dt * 6);
+          } else {
+            p.vx *= Math.pow(0.25, dt); p.vz *= Math.pow(0.25, dt);
+          }
+        } else {
+          p.vx *= Math.pow(0.32, dt); p.vz *= Math.pow(0.32, dt);
+        }
+
         p.x = clamp(p.x + p.vx * dt, -17.5, 17.5);
         p.z = clamp(p.z + p.vz * dt, -29.0, 29.0);
         p.y = this.waterY - this.shipY - 0.15;
-        if (p.input.jump) { p.input.jump = false; this.attemptInteract(p.id); }
-        p.input.dash = false; p.input.bump = false;
+
+        // [Space] Jump/Climb ladder!
+        if (p.input.jump) {
+          p.input.jump = false;
+          this.attemptInteract(p.id);
+        }
         if (p.oxygen <= 0) {
           p.life = 'drowned';
           this.onEvent(this.code, 'sfx', { name: 'splash' });
@@ -882,7 +975,9 @@ export class GameRoom {
     if (viewer && this.state === 'playing') {
       if (viewer.life === 'swimming') {
         const bRange = viewer.animal === 'mechanic' ? PHYSICS.BOARD_RANGE * 1.18 : PHYSICS.BOARD_RANGE;
-        nearLadder = BOARDING_LADDERS.some(l => Math.hypot(viewer.x - l.x, viewer.z - l.z) < bRange);
+        nearLadder =
+          BOARDING_LADDERS.some(l => Math.hypot(viewer.x - l.x, viewer.z - l.z) < bRange) ||
+          [...this.voxels.values()].some(v => v.kind === 'hull' && v.destroyed && Math.hypot(viewer.x - v.x, viewer.z - v.z) < 3.6);
       } else if (viewer.life === 'alive') {
         const sRange = viewer.animal === 'mechanic' ? PHYSICS.SAVE_RANGE * 1.18 : PHYSICS.SAVE_RANGE;
         const t = [...this.players.values()].find(o => o.id !== viewer.id && o.life === 'swimming' && Math.hypot(viewer.x - o.x, viewer.z - o.z) < sRange);
