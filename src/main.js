@@ -1,5 +1,6 @@
 import { io } from 'socket.io-client';
 import { GameClient } from './engine/gameClient.js';
+import { createCharacterPreview } from './engine/characterPreview.js';
 import { createLocalRoomAdapter } from './net/localAdapter.js';
 import { sound } from './audio.js';
 import { ANIMALS, PLAYER_COLORS, HAT_STYLES, PHYSICS } from '../shared/constants.js';
@@ -9,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 
 const canvas = $('game-canvas');
 const client = new GameClient(canvas);
+const preview3D = createCharacterPreview($('reveal-3d-canvas'));
 
 const configuredServerUrl = (
   new URLSearchParams(window.location.search).get('server') ||
@@ -69,38 +71,22 @@ function showScreen(name) {
 }
 
 function renderPickers() {
-  const ap = $('animal-picker'); ap.innerHTML = '';
+  const rp = $('prof-roster-preview');
+  if (!rp) return;
+  rp.innerHTML = '';
   ANIMALS.forEach((a) => {
-    const chip = document.createElement('button');
-    chip.className = 'animal-chip' + (a.id === selectedAnimal ? ' selected' : '');
+    const chip = document.createElement('div');
+    chip.className = 'animal-chip';
+    chip.style.cursor = 'default';
     chip.title = a.perk || '';
     chip.textContent = `${a.icon} ${a.name}`;
-    chip.onclick = () => {
-      selectedAnimal = a.id;
-      localStorage.setItem('dsm_prof', a.id);
-      sound.play('click');
-      renderPickers();
-    };
-    ap.appendChild(chip);
-  });
-  const activeProf = ANIMALS.find(a => a.id === selectedAnimal) || ANIMALS[0];
-  const perkEl = $('prof-perk-preview');
-  if (perkEl && activeProf?.perk) perkEl.textContent = `· ${activeProf.perk}`;
-
-  const cp = $('color-picker'); cp.innerHTML = '';
-  PLAYER_COLORS.forEach((col) => {
-    const sw = document.createElement('button');
-    sw.className = 'swatch' + (col === selectedColor ? ' selected' : '');
-    sw.style.background = col;
-    sw.onclick = () => { selectedColor = col; localStorage.setItem('dsm_color', col); sound.play('click'); renderPickers(); };
-    cp.appendChild(sw);
+    rp.appendChild(chip);
   });
 }
 renderPickers();
 
 function getProfilePayload() {
-  const prof = ANIMALS.find(a => a.id === selectedAnimal) || ANIMALS[0];
-  return { name: prof.name, animal: selectedAnimal, color: selectedColor, hat: 'sailor' };
+  return { name: '船员', animal: ANIMALS[0].id, color: selectedColor, hat: 'sailor' };
 }
 
 function onJoined(res) {
@@ -267,9 +253,14 @@ function handleState(state) {
     return `<span class="hud-score-item ${cls}">${aMeta ? aMeta.icon : '🐾'} ${p.name}${p.life === 'swimming' ? '🆘' : ''}</span>`;
   }).join('');
 
-  // Secret reveal (click anywhere to dismiss early!)
+  // Random Profession + 3D Character + Secret Ally/Rival Reveal (click anywhere to dismiss!)
   if (state.state === 'secret_reveal' && me && !revealDismissed) {
     $('overlay-secret').classList.remove('hidden');
+    const profMeta = ANIMALS.find(a => a.id === me.prof) || ANIMALS[0];
+    $('rev-prof-name').textContent = `${profMeta.icon} ${profMeta.name}`;
+    $('rev-prof-perk').textContent = profMeta.perk || '';
+    const meFull = state.players.find(p => p.id === myId);
+    preview3D.show(me.prof || profMeta.id, meFull?.color || '#ffd166');
     $('rev-ally-name').textContent = me.ally ? me.ally.name : '---';
     $('rev-rival-name').textContent = me.rival ? me.rival.name : '---';
   } else {

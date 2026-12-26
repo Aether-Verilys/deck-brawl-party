@@ -26,13 +26,8 @@
       </div>
 
       <div class="picker-block">
-        <div class="picker-label" style="text-align:left;margin-bottom:6px;">选择职业（直接作为你的船上称呼） <span id="prof-perk-preview" style="color:#0284c7;font-weight:800;"></span></div>
-        <div id="animal-picker" class="animal-grid"></div>
-      </div>
-
-      <div class="picker-row">
-        <span class="picker-label">徽章/腰带色</span>
-        <div id="color-picker" class="swatch-list"></div>
+        <div class="picker-label" style="text-align:center;margin-bottom:6px;">🎲 开局随机分配《骇浪求生》船员职业（8人各不相同）</div>
+        <div id="prof-roster-preview" class="animal-grid"></div>
       </div>
 
       <div class="btn-group">
@@ -182,24 +177,32 @@
     </div>
   </section>
 
-  <!-- === SECRET CARD REVEAL === -->
+  <!-- === RANDOM PROFESSION + 3D CHARACTER + SECRET CARD REVEAL === -->
   <div id="overlay-secret" class="overlay hidden">
-    <div class="overlay-card glass">
-      <div class="badge">🃏 秘密身份已发 · 别让人看出你！</div>
-      <h2 class="winner-name">本局暗牌目标</h2>
-      <div class="reveal-cards-row">
-        <div class="reveal-box ally-box">
-          <div class="rb-label">❤️ 秘密好友 (+30分)</div>
-          <div id="rev-ally-name" class="rb-name">---</div>
-          <div class="rb-sub">保住 TA 别溺亡！（扶 TA 会暴露！）</div>
+    <div class="overlay-card glass reveal-layout-card">
+      <div class="badge">🎲 随机职业分配完成 · 点击任意处立刻开局！</div>
+      <div class="reveal-hero-grid">
+        <div class="reveal-turntable">
+          <canvas id="reveal-3d-canvas" width="190" height="210"></canvas>
         </div>
-        <div class="reveal-box rival-box">
-          <div class="rb-label">🗡️ 秘密仇敌 (+30分)</div>
-          <div id="rev-rival-name" class="rb-name">---</div>
-          <div class="rb-sub">推下去并踹 TA 别让 TA 上船！</div>
+        <div class="reveal-info">
+          <div class="rb-label" style="color:#0369a1">本局你的船员职业</div>
+          <h2 id="rev-prof-name" class="winner-name">👑 船长</h2>
+          <div id="rev-prof-perk" class="perk-pill">稳舵：体重倾斜-15%</div>
+          <div class="reveal-cards-row" style="margin:12px 0 0">
+            <div class="reveal-box ally-box">
+              <div class="rb-label">❤️ 秘密好友 (+30分)</div>
+              <div id="rev-ally-name" class="rb-name">---</div>
+              <div class="rb-sub">保住 TA 别溺亡</div>
+            </div>
+            <div class="reveal-box rival-box">
+              <div class="rb-label">🗡️ 秘密仇敌 (+30分)</div>
+              <div id="rev-rival-name" class="rb-name">---</div>
+              <div class="rb-sub">踹下海别让 TA 上船</div>
+            </div>
+          </div>
         </div>
       </div>
-      <p class="subtitle">第一幕 0层底舱满地 💎珠宝！点击任意处立刻开始！</p>
     </div>
   </div>
 

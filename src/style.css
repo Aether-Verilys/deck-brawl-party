@@ -148,6 +148,11 @@ kbd { background: #e2e8f0; color: #0f172a; padding: 2px 5px; border-radius: 5px;
 /* === OVERLAYS === */
 .overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(15,23,42,0.5); padding: 18px; }
 .overlay-card { width: min(560px, 100%); padding: 26px; text-align: center; }
+.reveal-layout-card { width: min(680px, 100%); }
+.reveal-hero-grid { display: grid; grid-template-columns: 200px 1fr; gap: 16px; align-items: center; margin-top: 10px; text-align: left; }
+@media (max-width: 600px) { .reveal-hero-grid { grid-template-columns: 1fr; text-align: center; } }
+.reveal-turntable { background: radial-gradient(circle at 50% 60%, #e0f2fe 0%, #bae6fd 55%, #f8fafc 100%); border-radius: 18px; border: 2px solid #7dd3fc; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.perk-pill { display: inline-block; margin-top: 6px; padding: 4px 10px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 12.5px; font-weight: 800; }
 .score-card { width: min(780px, 100%); }
 .winner-name { font-size: 30px; font-weight: 900; margin-top: 4px; }
 

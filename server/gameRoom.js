@@ -227,8 +227,15 @@ export class GameRoom {
     this.leakCount = 0;
     this.finalResults = [];
 
+    // Randomly assign a UNIQUE Lifeboat profession to EVERY player on match start!
     const ids = list.map(p => p.id);
+    const shuffledProfs = shuffle(PROFESSION_IDS);
     list.forEach((p, idx) => {
+      const assignedProf = shuffledProfs[idx % shuffledProfs.length];
+      const meta = PROFESSIONS.find(pr => pr.id === assignedProf);
+      p.animal = assignedProf;
+      p.name = meta ? meta.name : '船员';
+
       const others = shuffle(ids.filter(id => id !== p.id));
       p.allyId = others[0] || p.id;
       p.rivalId = others[1] || others[0] || p.id;
@@ -925,7 +932,8 @@ export class GameRoom {
         bumpCd: Number(p.bumpCooldown.toFixed(2)), kickCd: Number(p.kickCooldown.toFixed(2)), stunned: p.stunTimer > 0, emote: p.emote
       })),
       me: viewer ? {
-        id: viewer.id, life: viewer.life, oxygen: Number(viewer.oxygen.toFixed(1)),
+        id: viewer.id, prof: viewer.animal, name: viewer.name,
+        life: viewer.life, oxygen: Number(viewer.oxygen.toFixed(1)),
         jewels: viewer.jewels, jewelScore: viewer.jewelScore,
         deckLabel: viewer.life === 'swimming' ? '🌊 海里挣扎中' : getDeckLabel(viewer.y),
         nearLadder, saveTargetName, nearBrokenVoxel,
