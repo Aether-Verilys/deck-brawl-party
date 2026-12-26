@@ -114,37 +114,14 @@ export function createCruiseShip(scene) {
   // Materials that smoothly fade translucent when the player goes DOWN into Tier 0 Lower Deck!
   const cutawayMats = [];
 
-  // === LOWER HULL BASE (sits cleanly BELOW Tier 0 Lower Deck at y = -3.4!) ===
-  const hullShape = buildShipShape(0.35, false);
-  const hullGeo = new THREE.ExtrudeGeometry(hullShape, {
-    depth: 2.8,
-    bevelEnabled: true,
-    bevelThickness: 0.25,
-    bevelSize: 0.25,
-    bevelSegments: 2
-  });
-  hullGeo.rotateX(-Math.PI / 2);
-  const hull = new THREE.Mesh(hullGeo, whiteMat);
-  hull.position.y = -6.75; // Top sits around -3.70, safely under Tier 0 (-3.4)!
-  hull.castShadow = true;
-  hull.receiveShadow = true;
-  shipGroup.add(hull);
-
-  // Navy & Coral accent waterline stripes wrapping lower hull
-  const stripeShape = buildShipShape(0.42, false);
-  const stripeGeo = new THREE.ExtrudeGeometry(stripeShape, { depth: 0.85, bevelEnabled: false });
-  stripeGeo.rotateX(-Math.PI / 2);
-  const navyStripe = new THREE.Mesh(stripeGeo, navyMat);
-  navyStripe.position.y = -5.4;
-  shipGroup.add(navyStripe);
-
-  const coralStripe = new THREE.Mesh(
-    stripeGeo,
-    new THREE.MeshStandardMaterial({ color: '#e63946', roughness: 0.4 })
+  // === MODULAR KEEL FRAME (NO solid outer hull monolith — EVERY side wall & deck tile is a breakable voxel!) ===
+  // Slim interior keel beam under Tier 0 Lower Deck so players see straight through broken outer hull voxels!
+  const keelBeam = new THREE.Mesh(
+    new THREE.BoxGeometry(2.2, 0.55, 36.0),
+    navyMat
   );
-  coralStripe.scale.y = 0.55;
-  coralStripe.position.y = -4.35;
-  shipGroup.add(coralStripe);
+  keelBeam.position.set(0, -4.15, 2.0);
+  shipGroup.add(keelBeam);
 
   // === TIER 0: LOWER DECK (ENGINE ROOM & CARGO BAY BELOW MAIN DECK!) ===
   const ld = SHIP.LOWER_DECK;
@@ -217,26 +194,45 @@ export function createCruiseShip(scene) {
   // Destroying a hull voxel sprays water & kills local buoyancy!
   const voxelMeshes = new Map();
   const intactDeckMat = new THREE.MeshStandardMaterial({ color: '#d49a5d', roughness: 0.72, transparent: true, opacity: 1.0 });
-  const intactDeckAltMat = new THREE.MeshStandardMaterial({ color: '#c88c50', roughness: 0.75, transparent: true, opacity: 1.0 });
-  const crackedDeckMat = new THREE.MeshStandardMaterial({ color: '#b45309', emissive: '#78350f', emissiveIntensity: 0.35, roughness: 0.85, transparent: true, opacity: 1.0 });
-  const intactHullMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.45 });
-  const crackedHullMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#b45309', emissiveIntensity: 0.45, roughness: 0.6 });
-  const leakMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72 });
+  const intactDeckAltMat = new THREE.MeshStandardMaterial({ color: '#c48345', roughness: 0.75, transparent: true, opacity: 1.0 });
+  const crackedDeckMat = new THREE.MeshStandardMaterial({ color: '#dc2626', emissive: '#991b1b', emissiveIntensity: 0.45, roughness: 0.85, transparent: true, opacity: 1.0 });
+  const intactHullMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.42 });
+  const crackedHullMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#b45309', emissiveIntensity: 0.5, roughness: 0.6 });
+  const stripeNavyMat = new THREE.MeshStandardMaterial({ color: '#1d3557', roughness: 0.4 });
+  const stripeCoralMat = new THREE.MeshStandardMaterial({ color: '#e63946', roughness: 0.4 });
+  const deckEdgeMat = new THREE.LineBasicMaterial({ color: '#5c3a1a', transparent: true, opacity: 0.65 });
+  const hullEdgeMat = new THREE.LineBasicMaterial({ color: '#334155', transparent: true, opacity: 0.75 });
+  const leakMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.78 });
   cutawayMats.push(intactDeckMat, intactDeckAltMat, crackedDeckMat);
 
   for (const v of SHIP_VOXELS) {
     const isHull = v.kind === 'hull';
     const baseMat = isHull ? intactHullMat : (((v.id % 2) === 0) ? intactDeckMat : intactDeckAltMat);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(v.sx, v.sy, v.sz), baseMat);
+    const geo = new THREE.BoxGeometry(v.sx, v.sy, v.sz);
+    const mesh = new THREE.Mesh(geo, baseMat);
     mesh.position.set(v.x, v.kind === 'deck' ? -v.sy / 2 : v.y, v.z);
     mesh.castShadow = isHull;
     mesh.receiveShadow = true;
+
+    // Crisp visible voxel block outline so every breakable block pops!
+    const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), isHull ? hullEdgeMat : deckEdgeMat);
+    mesh.add(wire);
+
+    // Paint navy & coral waterline stripes DIRECTLY on each individual outer hull voxel!
+    if (isHull) {
+      const sNavy = new THREE.Mesh(new THREE.BoxGeometry(v.sx + 0.08, 0.75, v.sz + 0.08), stripeNavyMat);
+      sNavy.position.y = -0.95;
+      const sCoral = new THREE.Mesh(new THREE.BoxGeometry(v.sx + 0.1, 0.42, v.sz + 0.1), stripeCoralMat);
+      sCoral.position.y = -0.3;
+      mesh.add(sNavy, sCoral);
+    }
+
     shipGroup.add(mesh);
 
     let geyser = null;
     if (isHull) {
-      geyser = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.78, 3.8, 8, 1, true), leakMat);
-      geyser.position.set(v.x, v.y + 1.9, v.z);
+      geyser = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.95, 4.4, 10, 1, true), leakMat);
+      geyser.position.set(v.x, v.y + 2.1, v.z);
       geyser.visible = false;
       shipGroup.add(geyser);
     }

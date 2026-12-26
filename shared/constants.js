@@ -180,12 +180,12 @@ export const SHIP_VOXELS = buildShipVoxels();
 
 export const BUOYANCY = {
   VOXEL_MAX_HP: 100,
-  KICK_DAMAGE: 55,        // 2 crisp kicks break a voxel cleanly!
-  BUMP_DAMAGE: 40,
-  CRATE_SLAM_DAMAGE: 35,
-  FLOOD_PER_LEAK: 0.14,   // real steady water intake per OPEN breached hull voxel!
-  REPAIR_RANGE: 4.8,
-  BREAK_RANGE: 4.4,
+  KICK_DAMAGE: 60,        // 2 crisp kicks visibly shatter ANY voxel block!
+  BUMP_DAMAGE: 52,
+  CRATE_SLAM_DAMAGE: 40,
+  FLOOD_PER_LEAK: 0.14,
+  REPAIR_RANGE: 5.2,
+  BREAK_RANGE: 5.4,
   BASE_DRAFT: 6.0,
   GRAVITY_WEIGHT: 8.6,
   SPRING_K: 0.24,         // upward force per submerged intact hull voxel
