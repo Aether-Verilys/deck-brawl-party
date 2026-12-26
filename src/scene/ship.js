@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SHIP, BOARDING_LADDERS, getShipHalfWidthAtZ } from '../../shared/constants.js';
+import { SHIP, BOARDING_LADDERS, HULL_CELLS, getShipHalfWidthAtZ } from '../../shared/constants.js';
 
 function createWoodDeckTexture() {
   const c = document.createElement('canvas');
@@ -566,16 +566,79 @@ export function createCruiseShip(scene) {
     shipGroup.add(lg);
   }
 
+  // === 8 DESTRUCTIBLE BUOYANCY HULL COMPARTMENT PANELS & LEAK GEYSERS ===
+  const hullPanelMap = new Map();
+  for (const c of HULL_CELLS) {
+    const g = new THREE.Group();
+    g.position.set(c.x, 0.04, c.z);
+
+    // Subtle colored deck structural plate showing intact/damaged/breached state
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#10b981', transparent: true, opacity: 0.14, depthWrite: false
+    });
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(c.w * 0.72, 0.05, c.l * 0.72), mat);
+    g.add(plate);
+
+    // Glowing crack border frame (lights up orange/red when damaged or breached!)
+    const borderMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444', transparent: true, opacity: 0, side: THREE.DoubleSide
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.55, 16), borderMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+    g.add(ring);
+
+    // Animated water geyser jet spraying up when hull compartment is BREACHED!
+    const geyserMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8', transparent: true, opacity: 0.72
+    });
+    const geyser = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.95, 3.6, 10, 1, true), geyserMat);
+    geyser.position.y = 1.6;
+    geyser.visible = false;
+    g.add(geyser);
+
+    shipGroup.add(g);
+    hullPanelMap.set(c.id, { group: g, mat, borderMat, ring, geyser });
+  }
+
   scene.add(shipGroup);
 
   let currentAlpha = 1.0;
 
   return {
     group: shipGroup,
-    update(time, shipRoll = 0, shipPitch = 0, localPlayerY = 0, waterLevel = SHIP.BASE_WATER_Y) {
+    update(time, shipRoll = 0, shipPitch = 0, localPlayerY = 0, waterLevel = SHIP.BASE_WATER_Y, shipY = 0, hullState = null) {
       shipGroup.rotation.z = -shipRoll;
       shipGroup.rotation.x = shipPitch;
-      shipGroup.position.y = Math.sin(time * 1.05) * 0.16;
+      shipGroup.position.y = shipY;
+
+      // Update destructible hull compartment visuals & breach geysers!
+      if (hullState) {
+        for (const h of hullState) {
+          const entry = hullPanelMap.get(h.id);
+          if (!entry) continue;
+          if (h.broken) {
+            entry.mat.color.set('#dc2626');
+            entry.mat.opacity = 0.35 + Math.sin(time * 8) * 0.12;
+            entry.borderMat.color.set('#ef4444');
+            entry.borderMat.opacity = 0.85;
+            entry.ring.scale.setScalar(1 + Math.sin(time * 6) * 0.18);
+            entry.geyser.visible = true;
+            entry.geyser.scale.set(1 + Math.sin(time * 12) * 0.2, 0.8 + h.flood * 0.9 + Math.sin(time * 14) * 0.2, 1 + Math.sin(time * 12) * 0.2);
+          } else if (h.hp < 95) {
+            entry.mat.color.set('#f59e0b');
+            entry.mat.opacity = 0.25;
+            entry.borderMat.color.set('#fbbf24');
+            entry.borderMat.opacity = 0.55;
+            entry.geyser.visible = false;
+          } else {
+            entry.mat.color.set('#10b981');
+            entry.mat.opacity = 0.0;
+            entry.borderMat.opacity = 0;
+            entry.geyser.visible = false;
+          }
+        }
+      }
 
       radar.rotation.y = time * 2.2;
       duck.position.y = 0.2 + Math.sin(time * 2.4) * 0.05;

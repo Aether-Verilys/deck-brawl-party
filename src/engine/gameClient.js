@@ -330,6 +330,7 @@ export class GameClient {
     const st = this.latestState;
     const roll = st ? st.shipRoll : 0;
     const pitch = st ? st.shipPitch : 0;
+    const shipY = st ? (st.shipY ?? 0) : Math.sin(time * 1.05) * 0.16;
     const waterY = st ? (st.waterY ?? SHIP.BASE_WATER_Y) : SHIP.BASE_WATER_Y;
     const actNum = st?.act?.act ?? 1;
 
@@ -345,7 +346,7 @@ export class GameClient {
 
     this.ocean.update(time, actNum === 3 ? 0.75 : (actNum === 2 ? 0.4 : 0.15), waterY);
     const localMeshForCutaway = this.localPlayerId ? this.characterMeshes.get(this.localPlayerId) : null;
-    this.ship.update(time, roll, pitch, localMeshForCutaway?.data?.y ?? 0, waterY);
+    this.ship.update(time, roll, pitch, localMeshForCutaway?.data?.y ?? 0, waterY, shipY, st?.hull || null);
 
     for (const mesh of this.jewelMeshes.values()) {
       mesh.userData.gem.rotation.y = time * 2.5;

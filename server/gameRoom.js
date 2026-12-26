@@ -4,6 +4,8 @@ import {
   BOARDING_LADDERS,
   JEWEL_SPOTS,
   INITIAL_BALLAST,
+  HULL_CELLS,
+  BUOYANCY,
   FLOOD_ACTS,
   SCORING,
   ANIMALS,
@@ -48,6 +50,7 @@ function makePlayer({ id, name, animal, color, hat, isBot, spawnIndex }) {
     jewelScore: 0,
     saves: 0,
     kicks: 0,
+    repairs: 0,
     dashTimer: 0,
     dashCooldown: 0,
     bumpCooldown: 0,
@@ -81,11 +84,23 @@ export class GameRoom {
     this.waterY = SHIP.BASE_WATER_Y;
     this.currentAct = FLOOD_ACTS[0];
 
-    // System 2: Real Center-of-Mass Ship Tilt
+    // System 2: Real Hydrostatic Buoyancy Physics (8 Destructible Compartments!)
+    this.shipY = 0;
+    this.shipVy = 0;
     this.shipRoll = 0;
+    this.rollVel = 0;
     this.shipPitch = 0;
+    this.pitchVel = 0;
     this.rollTorque = 0;
     this.pitchTorque = 0;
+    this.totalBuoyancyPct = 100;
+    this.stressTimer = 18;
+    this.hull = HULL_CELLS.map(c => ({
+      ...c,
+      hp: BUOYANCY.CELL_MAX_HP,
+      broken: false,
+      flood: 0
+    }));
 
     this.players = new Map();
     this.jewels = []; // [{ id, x, y, z, value }]
@@ -218,10 +233,15 @@ export class GameRoom {
     this.voyageTimeLeft = PHYSICS.VOYAGE_DURATION;
     this.waterY = SHIP.BASE_WATER_Y;
     this.currentAct = FLOOD_ACTS[0];
-    this.shipRoll = 0;
-    this.shipPitch = 0;
-    this.rollTorque = 0;
-    this.pitchTorque = 0;
+    this.shipY = 0; this.shipVy = 0;
+    this.shipRoll = 0; this.rollVel = 0;
+    this.shipPitch = 0; this.pitchVel = 0;
+    this.rollTorque = 0; this.pitchTorque = 0;
+    this.totalBuoyancyPct = 100;
+    this.stressTimer = 16;
+    this.hull = HULL_CELLS.map(c => ({
+      ...c, hp: BUOYANCY.CELL_MAX_HP, broken: false, flood: 0
+    }));
     this.finalResults = [];
 
     const ids = list.map(p => p.id);
@@ -241,6 +261,7 @@ export class GameRoom {
       p.jewelScore = 0;
       p.saves = 0;
       p.kicks = 0;
+      p.repairs = 0;
       p.dashTimer = 0; p.dashCooldown = 0; p.bumpCooldown = 0; p.kickCooldown = 0;
       p.stunTimer = 0; p.invulnTimer = 0.8;
       p.emote = null; p.emoteTimer = 0;
@@ -284,9 +305,49 @@ export class GameRoom {
     this.syncBots();
   }
 
+  damageHullAt(x, z, amount, attackerName = '') {
+    let best = null; let bestD = BUOYANCY.INTERACT_RANGE;
+    for (const c of this.hull) {
+      const d = Math.hypot(x - c.x, z - c.z);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    if (!best || best.broken) return null;
+    best.hp = Math.max(0, best.hp - amount);
+    this.onEvent(this.code, 'hit', { x: best.x, y: 0.4, z: best.z });
+    if (best.hp <= 0) {
+      best.broken = true;
+      best.flood = Math.max(best.flood, 0.18);
+      this.onEvent(this.code, 'splash', { x: best.x, z: best.z, y: this.waterY + 0.5 });
+      this.onEvent(this.code, 'sfx', { name: 'splash' });
+      this.emitToast(`💥 ${best.name}破洞进水！${attackerName ? attackerName + '干的！' : ''}`, `breach_${best.id}`, 2400);
+    } else {
+      this.onEvent(this.code, 'sfx', { name: 'boing' });
+    }
+    return best;
+  }
+
+  repairNearestHull(p) {
+    let best = null; let bestD = BUOYANCY.INTERACT_RANGE;
+    for (const c of this.hull) {
+      if (c.hp >= BUOYANCY.CELL_MAX_HP && c.flood <= 0.01) continue;
+      const d = Math.hypot(p.x - c.x, p.z - c.z);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    if (!best) return false;
+    best.hp = Math.min(BUOYANCY.CELL_MAX_HP, best.hp + BUOYANCY.REPAIR_AMOUNT);
+    best.flood = Math.max(0, best.flood - 0.55);
+    if (best.hp >= 35) best.broken = false;
+    p.repairs += 1;
+    p.emote = '🔧'; p.emoteTimer = 1.8;
+    this.onEvent(this.code, 'sfx', { name: 'coin' });
+    this.emitToast(`🔧 ${p.name} 堵住了${best.name}漏水`, 'repair', 2200);
+    return true;
+  }
+
   // Context action [E]:
   // - If SWIMMING near a green Boarding Ladder -> CLIMB ABOARD!
-  // - If ALIVE near a SWIMMING animal -> SAVE / 扶一把! (public clue drama!)
+  // - If ALIVE near a SWIMMING player -> SAVE / 扶一把!
+  // - If ALIVE near a damaged/breached hull compartment -> REPAIR / 堵漏抢修!
   attemptInteract(playerId) {
     if (this.state !== 'playing') return;
     const p = this.players.get(playerId);
@@ -335,6 +396,9 @@ export class GameRoom {
         return;
       }
     }
+
+    // 3. Otherwise repair nearest damaged/flooding hull compartment!
+    this.repairNearestHull(p);
   }
 
   // [K] Kick!
@@ -414,7 +478,11 @@ export class GameRoom {
       return true;
     }
 
-    // 4. Tactile whiff feedback so pressing K always feels responsive!
+    // 4. Kick nearest ship hull compartment to BREAK it & flood that side!
+    const brokenCell = this.damageHullAt(p.x, p.z, BUOYANCY.KICK_DAMAGE, p.name);
+    if (brokenCell) return true;
+
+    // 5. Tactile whiff feedback so pressing K always feels responsive!
     this.onEvent(this.code, 'dash', { x: p.x + Math.sin(p.yaw) * 0.8, y: p.y, z: p.z + Math.cos(p.yaw) * 0.8 });
     this.onEvent(this.code, 'sfx', { name: 'dash' });
     return false;
@@ -586,27 +654,79 @@ export class GameRoom {
     }
     this.waterY += (this.currentAct.targetWaterY - this.waterY) * Math.min(1, dt * 0.22);
 
-    // === SYSTEM 2: Real Center-of-Mass Ship Tilt! (Captain perk: -15% weight sway!) ===
-    let rollSum = 0;
-    let pitchSum = 0;
+    // === SYSTEM 2: REAL 8-COMPARTMENT HYDROSTATIC BUOYANCY PHYSICS ===
+    // 1. Update compartment flooding & occasional Act 2/3 structural stress cracks
+    let intactBuoyancy = 0;
+    for (const c of this.hull) {
+      if (c.broken) {
+        c.flood = Math.min(1, c.flood + BUOYANCY.FLOOD_RATE * dt);
+      } else if (c.flood > 0) {
+        c.flood = Math.max(0, c.flood - 0.04 * dt);
+      }
+      intactBuoyancy += (1 - c.flood);
+    }
+    this.totalBuoyancyPct = Math.round((intactBuoyancy / this.hull.length) * 100);
+
+    if (this.currentAct.act >= 2) {
+      this.stressTimer -= dt;
+      if (this.stressTimer <= 0) {
+        this.stressTimer = this.currentAct.act === 3 ? 11 : 16;
+        const candidates = this.hull.filter(c => !c.broken);
+        if (candidates.length > 0) {
+          const pick = candidates[Math.floor(Math.random() * candidates.length)];
+          this.damageHullAt(pick.x, pick.z, 55, '巨浪');
+        }
+      }
+    }
+
+    // 2. Archimedes Hydrostatic Lift & Torque integration across all 8 cells!
+    let netLift = 0;
+    let netRollTorque = 0;
+    let netPitchTorque = 0;
+    const waveOsc = Math.sin(this.time * 1.15) * (0.28 + this.currentAct.act * 0.22);
+
+    for (const c of this.hull) {
+      const cornerY = this.shipY - c.x * Math.sin(this.shipRoll) + c.z * Math.sin(this.shipPitch);
+      const localWaveY = this.waterY + Math.sin(this.time * 1.1 + c.x * 0.14 + c.z * 0.09) * (0.45 + this.currentAct.act * 0.25);
+      const submersion = clamp(localWaveY - (cornerY - BUOYANCY.BASE_DRAFT), 0, 10);
+      const healthFactor = Math.max(0.08, 1 - c.flood * 0.92);
+      const upwardForce = submersion * BUOYANCY.SPRING_K * healthFactor;
+
+      netLift += upwardForce * 0.24;
+      netRollTorque += (-c.x / SHIP.HALF_WIDTH) * upwardForce * 0.052;
+      netPitchTorque += (-c.z / SHIP.MAX_Z) * upwardForce * 0.028;
+    }
+
+    // 3. Add real dynamic weight of alive crew members & heavy ballast iron crates!
+    let totalWeight = BUOYANCY.GRAVITY_WEIGHT;
     for (const p of this.players.values()) {
       if (p.life !== 'alive') continue;
-      const wMult = p.animal === 'captain' ? 0.85 : 1.0;
-      rollSum += (p.x / SHIP.HALF_WIDTH) * 1.15 * wMult;
-      pitchSum += (p.z / SHIP.MAX_Z) * 0.45 * wMult;
+      const wMult = p.animal === 'captain' ? 0.85 : (p.animal === 'kid' ? 0.82 : 1.0);
+      totalWeight += 0.26 * wMult;
+      netRollTorque += (p.x / SHIP.HALF_WIDTH) * 0.34 * wMult;
+      netPitchTorque += (p.z / SHIP.MAX_Z) * 0.14 * wMult;
     }
     for (const bl of this.ballast) {
-      rollSum += (bl.x / SHIP.HALF_WIDTH) * bl.mass;
-      pitchSum += (bl.z / SHIP.MAX_Z) * bl.mass * 0.35;
+      totalWeight += 0.45;
+      netRollTorque += (bl.x / SHIP.HALF_WIDTH) * 0.58;
+      netPitchTorque += (bl.z / SHIP.MAX_Z) * 0.22;
     }
-    this.rollTorque = clamp(rollSum / 7.5, -1.0, 1.0);
-    this.pitchTorque = clamp(pitchSum / 9.5, -1.0, 1.0);
 
-    const waveSway = Math.sin(this.time * 0.9) * (0.025 + this.currentAct.act * 0.015);
-    const targetRoll = waveSway + this.rollTorque * 0.21;
-    const targetPitch = Math.cos(this.time * 0.6) * 0.018 - this.pitchTorque * 0.095 - (this.currentAct.act === 3 ? 0.055 : 0);
-    this.shipRoll += (targetRoll - this.shipRoll) * Math.min(1, dt * 3.0);
-    this.shipPitch += (targetPitch - this.shipPitch) * Math.min(1, dt * 2.5);
+    // 4. Integrate vertical heave (shipY), roll, and pitch with spring damping!
+    const heaveAcc = (netLift - totalWeight + waveOsc) - this.shipVy * BUOYANCY.HEAVE_DAMP;
+    this.shipVy += heaveAcc * dt;
+    this.shipY = clamp(this.shipY + this.shipVy * dt, -5.2, 2.2);
+
+    const rollAcc = netRollTorque - this.shipRoll * 1.6 - this.rollVel * BUOYANCY.ROT_DAMP;
+    this.rollVel += rollAcc * dt;
+    this.shipRoll = clamp(this.shipRoll + this.rollVel * dt, -BUOYANCY.MAX_ROLL, BUOYANCY.MAX_ROLL);
+
+    const pitchAcc = netPitchTorque - this.shipPitch * 1.8 - this.pitchVel * BUOYANCY.ROT_DAMP;
+    this.pitchVel += pitchAcc * dt;
+    this.shipPitch = clamp(this.shipPitch + this.pitchVel * dt, -BUOYANCY.MAX_PITCH, BUOYANCY.MAX_PITCH);
+
+    this.rollTorque = clamp(this.shipRoll / BUOYANCY.MAX_ROLL, -1, 1);
+    this.pitchTorque = clamp(this.shipPitch / BUOYANCY.MAX_PITCH, -1, 1);
 
     // Slide heavy Ballast Iron Crates according to REAL ship tilt!
     for (const bl of this.ballast) {
@@ -617,7 +737,10 @@ export class GameRoom {
       bl.x += bl.vx * dt;
       bl.z += bl.vz * dt;
       const hw = getShipHalfWidthAtZ(bl.z) - 1.4;
-      if (Math.abs(bl.x) > hw) { bl.x = Math.sign(bl.x) * hw; bl.vx *= -0.4; }
+      if (Math.abs(bl.x) > hw) {
+        if (Math.abs(bl.vx) > 4.2) this.damageHullAt(bl.x, bl.z, BUOYANCY.CRATE_SLAM_DAMAGE, '压舱铁箱');
+        bl.x = Math.sign(bl.x) * hw; bl.vx *= -0.45;
+      }
       if (bl.z > SHIP.MAX_Z - 1.6) { bl.z = SHIP.MAX_Z - 1.6; bl.vz *= -0.4; }
       if (bl.z < -20.0) { bl.z = -20.0; bl.vz *= -0.4; }
       const sy = getSupportHeightAt(bl.x, bl.z, bl.y, 0.7);
@@ -731,6 +854,8 @@ export class GameRoom {
             other.lastHitBy = p.id; other.lastHitTime = this.time;
           }
         }
+        // Also damage nearby hull compartment with shockwave!
+        this.damageHullAt(p.x, p.z, BUOYANCY.BUMP_DAMAGE, p.name);
         // Push heavy Ballast Iron Crates!
         for (const bl of this.ballast) {
           const dx = bl.x - p.x; const dz = bl.z - p.z;
@@ -810,11 +935,12 @@ export class GameRoom {
         }
       }
 
-      // Hit the rising ocean water -> ENTER SWIMMING (don't instant-die!)
-      if (p.y < this.waterY - 0.25) {
+      // Hit the LIVE rising ocean relative to the ship's REAL buoyancy heave (shipY)!
+      const worldPlayerY = this.shipY + p.y - p.x * Math.sin(this.shipRoll) + p.z * Math.sin(this.shipPitch);
+      if (worldPlayerY < this.waterY - 0.35) {
         p.life = 'swimming';
         p.oxygen = p.animal === 'cook' ? PHYSICS.SWIM_OXYGEN_SEC + 2.0 : PHYSICS.SWIM_OXYGEN_SEC;
-        p.y = this.waterY - 0.15;
+        p.y = this.waterY - this.shipY - 0.15;
         p.vy = 0;
         p.emote = '🆘'; p.emoteTimer = 3.0;
         this.onEvent(this.code, 'splash', { x: p.x, z: p.z, y: this.waterY, name: p.name });
@@ -879,7 +1005,8 @@ export class GameRoom {
         (rivalDrowned ? SCORING.RIVAL_DROWNED : 0) +
         (survived ? p.jewelScore : 0) +
         savePts +
-        p.kicks * SCORING.KICK_BONUS;
+        p.kicks * SCORING.KICK_BONUS +
+        p.repairs * SCORING.REPAIR_BONUS;
 
       results.push({
         id: p.id, name: p.name, animal: p.animal, survived,
@@ -901,14 +1028,22 @@ export class GameRoom {
 
     let nearLadder = false;
     let saveTargetName = null;
+    let nearHullCell = null;
     if (viewer && this.state === 'playing') {
       if (viewer.life === 'swimming') {
-        nearLadder = BOARDING_LADDERS.some(l => Math.hypot(viewer.x - l.x, viewer.z - l.z) < PHYSICS.BOARD_RANGE);
+        const bRange = viewer.animal === 'mechanic' ? PHYSICS.BOARD_RANGE * 1.18 : PHYSICS.BOARD_RANGE;
+        nearLadder = BOARDING_LADDERS.some(l => Math.hypot(viewer.x - l.x, viewer.z - l.z) < bRange);
       } else if (viewer.life === 'alive') {
+        const sRange = viewer.animal === 'mechanic' ? PHYSICS.SAVE_RANGE * 1.18 : PHYSICS.SAVE_RANGE;
         const t = [...this.players.values()].find(o =>
-          o.id !== viewer.id && o.life === 'swimming' && Math.hypot(viewer.x - o.x, viewer.z - o.z) < PHYSICS.SAVE_RANGE
+          o.id !== viewer.id && o.life === 'swimming' && Math.hypot(viewer.x - o.x, viewer.z - o.z) < sRange
         );
         if (t) saveTargetName = t.name;
+        let bestD = BUOYANCY.INTERACT_RANGE;
+        for (const c of this.hull) {
+          const d = Math.hypot(viewer.x - c.x, viewer.z - c.z);
+          if (d < bestD) { bestD = d; nearHullCell = { id: c.id, name: c.name, hp: Math.round(c.hp), broken: c.broken }; }
+        }
       }
     }
 
@@ -921,9 +1056,12 @@ export class GameRoom {
       voyageTimeLeft: Number(this.voyageTimeLeft.toFixed(1)),
       waterY: Number(this.waterY.toFixed(2)),
       act: this.currentAct,
+      shipY: Number(this.shipY.toFixed(2)),
       shipRoll: Number(this.shipRoll.toFixed(4)),
       shipPitch: Number(this.shipPitch.toFixed(4)),
       rollTorque: Number(this.rollTorque.toFixed(2)),
+      buoyancyPct: this.totalBuoyancyPct,
+      hull: this.hull.map(c => ({ id: c.id, name: c.name, hp: Math.round(c.hp), broken: c.broken, flood: Number(c.flood.toFixed(2)) })),
       jewels: this.jewels,
       ballast: this.ballast.map(b => ({ id: b.id, x: Number(b.x.toFixed(2)), y: Number(b.y.toFixed(2)), z: Number(b.z.toFixed(2)) })),
       finalResults: this.finalResults,
@@ -944,6 +1082,7 @@ export class GameRoom {
         deckLabel: viewer.life === 'swimming' ? '🌊 海里挣扎中' : getDeckLabel(viewer.y),
         nearLadder,
         saveTargetName,
+        nearHullCell,
         ally: ally ? { id: ally.id, name: ally.name, life: ally.life } : null,
         rival: rival ? { id: rival.id, name: rival.name, life: rival.life } : null
       } : null

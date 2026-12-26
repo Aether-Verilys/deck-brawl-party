@@ -123,11 +123,42 @@ export const ANIMALS = PROFESSIONS;
 export const ANIMAL_IDS = PROFESSION_IDS;
 export const HAT_STYLES = ['sailor', 'captain', 'bucket', 'visor', 'pirate', 'crown_hat'];
 
-// 3-Act Flood Progression!
+// 8 Buoyancy Hull Compartments (2 Port/Starboard x 4 Bow-to-Stern)
+// Every compartment contributes REAL Archimedes upward force & torque!
+// Breaking a compartment floods it, kills its buoyancy, and physically sinks/tilts that corner!
+export const HULL_CELLS = [
+  { id: 'p_bow',   name: '左船头', side: -1, x: -7.5, z: -14.0, w: 7.4, l: 8.6 },
+  { id: 's_bow',   name: '右船头', side:  1, x:  7.5, z: -14.0, w: 7.4, l: 8.6 },
+  { id: 'p_mid_f', name: '左前舷', side: -1, x: -8.6, z:  -4.2, w: 5.6, l: 9.0 },
+  { id: 's_mid_f', name: '右前舷', side:  1, x:  8.6, z:  -4.2, w: 5.6, l: 9.0 },
+  { id: 'p_mid_a', name: '左后舷', side: -1, x: -8.6, z:   5.8, w: 5.6, l: 9.0 },
+  { id: 's_mid_a', name: '右后舷', side:  1, x:  8.6, z:   5.8, w: 5.6, l: 9.0 },
+  { id: 'p_stern', name: '左船尾', side: -1, x: -7.5, z:  16.0, w: 7.4, l: 8.8 },
+  { id: 's_stern', name: '右船尾', side:  1, x:  7.5, z:  16.0, w: 7.4, l: 8.8 }
+];
+
+export const BUOYANCY = {
+  CELL_MAX_HP: 100,
+  KICK_DAMAGE: 36,
+  BUMP_DAMAGE: 26,
+  CRATE_SLAM_DAMAGE: 18,
+  REPAIR_AMOUNT: 45,
+  FLOOD_RATE: 0.14,       // seconds to fully flood once breached (~7s)
+  INTERACT_RANGE: 5.4,
+  BASE_DRAFT: 6.0,        // natural equilibrium depth below ship local y=0
+  GRAVITY_WEIGHT: 9.2,    // total dry weight
+  SPRING_K: 3.1,          // hydrostatic lift per meter submerged per cell
+  HEAVE_DAMP: 2.2,
+  ROT_DAMP: 3.2,
+  MAX_ROLL: 0.42,         // ~24 degrees max dramatic tilt!
+  MAX_PITCH: 0.24         // ~14 degrees Titanic bow/stern tilt!
+};
+
+// 3-Act Flood Progression (ocean gently swells + structural stress ramps up!)
 export const FLOOD_ACTS = [
-  { act: 1, startElapsed: 0,  name: '第一幕 · 底舱淘金', sub: '底舱满地💎珠宝！趁没进水快去搬！', targetWaterY: -6.2 },
-  { act: 2, startElapsed: 26, name: '第二幕 · 底舱进水!', sub: '海水淹没 0 层底舱！快往高处逃！', targetWaterY: -1.0 },
-  { act: 3, startElapsed: 54, name: '第三幕 · 屋顶决战!', sub: '1/2 层即将沉没！挤上 3 层连桥与屋顶！', targetWaterY: 3.6 }
+  { act: 1, startElapsed: 0,  name: '第一幕 · 破坏夺宝', sub: '踢爆船舱(K)或搬铁箱砸船！让它真的倾斜！', targetWaterY: -6.0 },
+  { act: 2, startElapsed: 26, name: '第二幕 · 舱室进水!', sub: '船体浮力骤降！堵漏(E)或踢爆对手脚下！', targetWaterY: -3.2 },
+  { act: 3, startElapsed: 54, name: '第三幕 · 沉没倒计时!', sub: '巨浪+破洞！浮力归零前逃上 3 层屋顶！', targetWaterY: -0.6 }
 ];
 
 export const SCORING = {
@@ -135,7 +166,8 @@ export const SCORING = {
   ALLY_ALIVE: 30,
   RIVAL_DROWNED: 30,
   SAVE_BONUS: 6,
-  KICK_BONUS: 4
+  KICK_BONUS: 4,
+  REPAIR_BONUS: 5
 };
 
 export function getShipHalfWidthAtZ(z) {

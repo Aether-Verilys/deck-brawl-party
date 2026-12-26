@@ -20,9 +20,9 @@
       <p class="subtitle">Don't Save Me — 逐层沉没 · 真实重心倾船 · 救或踹心理战</p>
 
       <div class="three-hooks">
-        <span>🌊 <b>逐层沉没</b><br/>底舱淘💎 → 屋顶决战</span>
-        <span>⚖️ <b>重心倾船</b><br/>站位与铁箱压翻船舷</span>
-        <span>🆘 <b>救/踹博弈</b><br/>落海挣扎，暴露好友/仇敌</span>
+        <span>💥 <b>可破坏船舱</b><br/>踢爆 8 舱进水喷泉</span>
+        <span>⚖️ <b>真实浮力物理</b><br/>哪边破洞哪边真沉！</span>
+        <span>🆘 <b>救/踹博弈</b><br/>落海爬梯，暴露暗牌</span>
       </div>
 
       <div class="picker-block">
@@ -120,12 +120,12 @@
           <div id="hud-timer" class="hud-timer glass-dark">88</div>
         </div>
         <div class="tilt-meter glass-dark">
-          <span>左倾</span>
+          <span>浮力 <b id="buoyancy-pct" style="color:#34d399">100%</b></span>
+          <div id="mini-hull-grid" class="mini-hull-grid"></div>
           <div class="tilt-track">
             <div class="tilt-center"></div>
             <div id="tilt-needle" class="tilt-needle"></div>
           </div>
-          <span>右倾</span>
         </div>
       </div>
 
@@ -158,7 +158,7 @@
       <div class="skill-bar">
         <button class="skill-pill glass-dark" id="skill-interact">
           <span class="skill-key">E</span>
-          <span class="skill-name" id="interact-label">扶人/爬梯</span>
+          <span class="skill-name" id="interact-label">扶人/堵漏</span>
         </button>
         <button class="skill-pill glass-dark" id="skill-kick">
           <div class="skill-cd" id="skill-kick-cd"></div>

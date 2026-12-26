@@ -211,9 +211,25 @@ function handleState(state) {
   $('hud-act-pill').textContent = state.act?.name || '第一幕';
   $('hud-timer').textContent = Math.ceil(state.voyageTimeLeft);
 
-  // Live Ship Balance Tilt Needle (-1 -> 5%, 0 -> 50%, +1 -> 95%)
+  // Live Ship Balance Tilt Needle + Hydrostatic Buoyancy % + 2x4 Mini-Hull Status Grid
   const pct = Math.max(5, Math.min(95, 50 + (state.rollTorque || 0) * 45));
   $('tilt-needle').style.left = `${pct}%`;
+  const bpct = state.buoyancyPct ?? 100;
+  const bpEl = $('buoyancy-pct');
+  if (bpEl) {
+    bpEl.textContent = `${bpct}%`;
+    bpEl.style.color = bpct < 50 ? '#f87171' : (bpct < 80 ? '#fbbf24' : '#34d399');
+  }
+  const grid = $('mini-hull-grid');
+  if (grid && state.hull) {
+    // Arrange row 1 = Port (left), row 2 = Starboard (right), bow -> stern
+    const order = ['p_bow', 'p_mid_f', 'p_mid_a', 'p_stern', 's_bow', 's_mid_f', 's_mid_a', 's_stern'];
+    grid.innerHTML = order.map((id) => {
+      const c = state.hull.find(h => h.id === id);
+      const cls = c?.broken ? 'broken' : (c && c.hp < 95 ? 'warn' : '');
+      return `<span class="hull-cell-dot ${cls}" title="${c?.name || ''} ${c?.hp ?? 100}%"></span>`;
+    }).join('');
+  }
 
   if (me) {
     $('hud-deck-pill').textContent = `📍 ${me.deckLabel}`;
@@ -232,18 +248,27 @@ function handleState(state) {
       $('swim-alert').classList.add('hidden');
     }
 
-    // Save / Kick Context Prompt
+    // Save / Kick / Hull Repair / Breach Context Prompt (compact bar above bottom controls)
     if (me.life === 'alive' && me.saveTargetName) {
       $('context-prompt').classList.remove('hidden');
-      $('context-text').textContent = `发现落海的 ${me.saveTargetName}！ [E] 扶一把 (+6分·会暴露)  /  [K] 踹下去! (-2.6s氧气)`;
+      $('context-text').textContent = `发现落海的 ${me.saveTargetName}！ [E] 扶起 (+6分) / [K] 踹下去 (-2.6s)`;
       $('skill-interact').classList.add('highlight');
       $('skill-kick').classList.add('danger');
       $('interact-label').textContent = `扶 ${me.saveTargetName}`;
+    } else if (me.life === 'alive' && me.nearHullCell && (me.nearHullCell.broken || me.nearHullCell.hp < 100)) {
+      $('context-prompt').classList.remove('hidden');
+      const hc = me.nearHullCell;
+      $('context-text').textContent = hc.broken
+        ? `🚨 ${hc.name} 破洞进水中！ [E] 堵漏抢修 (+5分)`
+        : `🛠️ ${hc.name} 耐久 ${hc.hp}%  [E] 抢修 / [K] 踹破!`;
+      $('skill-interact').classList.add('highlight');
+      $('skill-kick').classList.remove('danger');
+      $('interact-label').textContent = hc.broken ? '堵漏!' : '修船/扶人';
     } else {
       $('context-prompt').classList.add('hidden');
       $('skill-interact').classList.toggle('highlight', Boolean(me.nearLadder));
       $('skill-kick').classList.remove('danger');
-      $('interact-label').textContent = me.nearLadder ? '爬上船口!' : '扶人/爬梯';
+      $('interact-label').textContent = me.nearLadder ? '爬上船口!' : '扶人/堵漏';
     }
   }
 
