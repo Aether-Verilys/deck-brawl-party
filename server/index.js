@@ -44,20 +44,14 @@ function broadcastRoomState(room) {
   for (const p of room.players.values()) {
     if (p.isBot) continue;
     const sock = io.sockets.sockets.get(p.id);
-    if (sock) {
-      sock.emit('state', room.getSnapshotFor(p.id));
-    }
+    if (sock) sock.emit('state', room.getSnapshotFor(p.id));
   }
 }
 
 const distDir = path.join(ROOT, 'dist');
 app.use(express.static(distDir));
-app.get('/api/health', (req, res) => {
-  res.json({ ok: true, rooms: rooms.size });
-});
-app.get('*', (req, res) => {
-  res.sendFile(path.join(distDir, 'index.html'));
-});
+app.get('/api/health', (req, res) => res.json({ ok: true, rooms: rooms.size }));
+app.get('*', (req, res) => res.sendFile(path.join(distDir, 'index.html')));
 
 io.on('connection', (socket) => {
   const leaveCurrentRoom = () => {
@@ -77,7 +71,7 @@ io.on('connection', (socket) => {
     leaveCurrentRoom();
     const code = genRoomCode();
     const room = getOrCreateRoom(code, socket.id);
-    const player = room.addHuman(socket.id, data?.name, data?.color, data?.hat);
+    const player = room.addHuman(socket.id, data?.name, data?.animal, data?.color, data?.hat);
     if (!player) { cb?.({ ok: false, error: '房间已满' }); return; }
     socket.join(code);
     socketRoom.set(socket.id, code);
@@ -90,7 +84,7 @@ io.on('connection', (socket) => {
     const code = (data?.code || '').toUpperCase().trim();
     const room = rooms.get(code);
     if (!room) { cb?.({ ok: false, error: '找不到该房间号' }); return; }
-    const player = room.addHuman(socket.id, data?.name, data?.color, data?.hat);
+    const player = room.addHuman(socket.id, data?.name, data?.animal, data?.color, data?.hat);
     if (!player) { cb?.({ ok: false, error: '房间已满 (最多8人)' }); return; }
     socket.join(code);
     socketRoom.set(socket.id, code);
@@ -105,7 +99,7 @@ io.on('connection', (socket) => {
       if (r.state === 'lobby' && r.getHumanCount() < 8) { room = r; break; }
     }
     if (!room) room = getOrCreateRoom(genRoomCode(), socket.id);
-    const player = room.addHuman(socket.id, data?.name, data?.color, data?.hat);
+    const player = room.addHuman(socket.id, data?.name, data?.animal, data?.color, data?.hat);
     if (!player) { cb?.({ ok: false, error: '加入失败，请重试' }); return; }
     socket.join(room.code);
     socketRoom.set(socket.id, room.code);
@@ -144,35 +138,9 @@ io.on('connection', (socket) => {
     if (room) room.attemptInteract(socket.id);
   });
 
-  socket.on('action_kill', () => {
+  socket.on('action_megawave', () => {
     const room = rooms.get(socketRoom.get(socket.id));
-    if (room) room.attemptKill(socket.id);
-  });
-
-  socket.on('action_report', () => {
-    const room = rooms.get(socketRoom.get(socket.id));
-    if (room) room.attemptReport(socket.id);
-  });
-
-  socket.on('action_sabotage', () => {
-    const room = rooms.get(socketRoom.get(socket.id));
-    if (room) room.attemptSabotage(socket.id);
-  });
-
-  socket.on('chat', (text) => {
-    const room = rooms.get(socketRoom.get(socket.id));
-    if (room) {
-      room.addChat(socket.id, text);
-      broadcastRoomState(room);
-    }
-  });
-
-  socket.on('vote', (targetId) => {
-    const room = rooms.get(socketRoom.get(socket.id));
-    if (room) {
-      room.castVote(socket.id, targetId);
-      broadcastRoomState(room);
-    }
+    if (room) room.attemptMegaWave(socket.id);
   });
 
   socket.on('emote', (emoteId) => {
@@ -184,7 +152,6 @@ io.on('connection', (socket) => {
   socket.on('disconnect', leaveCurrentRoom);
 });
 
-// Authoritative simulation tick (personalized snapshots per player to keep roles secret!)
 const dt = 1 / PHYSICS.TICK_RATE;
 setInterval(() => {
   for (const room of rooms.values()) {
@@ -195,5 +162,5 @@ setInterval(() => {
 
 const PORT = Number(process.env.PORT) || 3000;
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🪿 Cruise Suspects (鹅鸭杀邮轮版) server running at http://localhost:${PORT}`);
+  console.log(`🐾 Animal Cruise: Storm Survival running at http://localhost:${PORT}`);
 });

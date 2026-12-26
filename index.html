@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>邮轮疑云 · 鹅鸭杀立体甲板版</title>
+  <title>动物邮轮：骇浪求生 · Animal Cruise</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
@@ -15,16 +15,21 @@
   <!-- === HOME SCREEN === -->
   <section id="screen-home" class="screen active">
     <div class="hero-card glass">
-      <div class="badge">🪿 3D 立体游轮 · 鹅鸭杀推理派对</div>
-      <h1 class="title">邮轮疑云</h1>
-      <p class="subtitle">多层甲板 · 做任务 · 暗刀 · 报案开会 · 投出伪装鸭！</p>
+      <div class="badge">🐾 3D 立体游轮 · 多人联机动物派对</div>
+      <h1 class="title">动物邮轮：骇浪求生</h1>
+      <p class="subtitle">无投票纯动作！躲避巨浪、抢修护盾、爬上三层甲板、把对手推下大海！</p>
 
       <div class="form-row">
-        <input id="input-name" type="text" maxlength="12" placeholder="输入你的鹅鸭昵称" />
+        <input id="input-name" type="text" maxlength="12" placeholder="输入你的动物昵称" />
+      </div>
+
+      <div class="picker-block">
+        <div class="picker-label">选择你的动物角色</div>
+        <div id="animal-picker" class="animal-grid"></div>
       </div>
 
       <div class="picker-row">
-        <span class="picker-label">羽毛颜色</span>
+        <span class="picker-label">围巾颜色</span>
         <div id="color-picker" class="swatch-list"></div>
       </div>
 
@@ -47,10 +52,9 @@
         <span><kbd>WASD</kbd> 移动</span>
         <span><kbd>拖拽</kbd> 视角</span>
         <span><kbd>Space</kbd> 跳跃</span>
-        <span><kbd>E</kbd> 任务/船钟</span>
-        <span><kbd>R</kbd> 报告</span>
-        <span><kbd>K</kbd> 击倒</span>
-        <span><kbd>Q</kbd> 停电</span>
+        <span><kbd>Shift</kbd> 冲刺推人</span>
+        <span><kbd>F</kbd> 震荡波</span>
+        <span><kbd>E</kbd> 抢修拿护盾</span>
       </div>
     </div>
   </section>
@@ -71,20 +75,16 @@
 
       <div class="lobby-grid">
         <div class="lobby-section">
-          <h3>船上鹅鸭 <span id="player-count">0/8</span></h3>
+          <h3>登船动物 <span id="player-count">0/8</span></h3>
           <div id="lobby-players" class="player-list"></div>
         </div>
 
         <div class="lobby-section">
-          <h3>对局规则</h3>
-          <div class="rule-card">
-            <div>🪿 <b>船员鹅</b>：完成 3 层甲板上的任务，或投出所有伪装鸭！</div>
-            <div>⭐ <b>警长鹅</b>：可击倒可疑的鸭子，但误伤好鹅自己也会倒下！</div>
-            <div>🦆 <b>伪装鸭</b>：暗中击倒船员、破坏停电，伪装到最后！</div>
-          </div>
+          <h3>选择玩法（无投票·纯实时）</h3>
+          <div id="mode-cards" class="mode-cards"></div>
 
           <div class="setting-row">
-            <label>总人数（含 AI 鹅鸭）</label>
+            <label>总人数（含 AI 动物）</label>
             <div class="stepper">
               <button id="btn-bot-minus" class="btn-step">−</button>
               <span id="bot-count-val">6</span>
@@ -92,20 +92,20 @@
             </div>
           </div>
 
-          <div class="setting-row">
-            <label>伪装鸭数量</label>
+          <div class="setting-row" id="tm-setting-row">
+            <label>捣蛋动物数量（潜伏战）</label>
             <div class="stepper">
-              <button id="btn-duck-minus" class="btn-step">−</button>
-              <span id="duck-count-val">1</span>
-              <button id="btn-duck-plus" class="btn-step">+</button>
+              <button id="btn-tm-minus" class="btn-step">−</button>
+              <span id="tm-count-val">1</span>
+              <button id="btn-tm-plus" class="btn-step">+</button>
             </div>
           </div>
         </div>
       </div>
 
       <div class="lobby-footer">
-        <div id="host-wait-msg" class="wait-msg">等待房主发船...</div>
-        <button id="btn-start" class="btn btn-primary btn-lg">🚢 分配身份，开局！</button>
+        <div id="host-wait-msg" class="wait-msg">等待房主起航...</div>
+        <button id="btn-start" class="btn btn-primary btn-lg">🚢 拉响汽笛，迎战骇浪！</button>
       </div>
     </div>
   </section>
@@ -115,29 +115,38 @@
     <div class="hud-top">
       <div class="task-panel glass-dark">
         <div class="task-bar-head">
-          <span>📋 团队任务进度</span>
+          <span>🛠️ 甲板稳固抢修</span>
           <span id="task-ratio-text">0/0</span>
         </div>
         <div class="task-bar-track"><div id="task-bar-fill" class="task-bar-fill"></div></div>
+        <div id="shield-pill" class="shield-pill hidden">🛡️ 护盾激活（可抵挡1次撞击）</div>
         <div id="my-task-list" class="my-task-list"></div>
       </div>
 
       <div class="center-pills">
-        <div id="hud-deck-pill" class="hud-pill glass-dark">📍 1层主甲板</div>
-        <div id="sabotage-banner" class="sabotage-banner hidden">🌑 游轮停电中！小心伪装鸭！</div>
+        <div class="timer-row">
+          <div id="hud-deck-pill" class="hud-pill glass-dark">📍 1层主甲板</div>
+          <div id="hud-timer" class="hud-timer glass-dark">90</div>
+        </div>
+        <div id="wave-banner" class="wave-banner hidden">🌊 骇浪来袭！抓稳甲板或上高层！</div>
       </div>
 
-      <div class="role-badge-card glass-dark" id="role-badge">
-        <span id="role-icon">🪿</span>
-        <div>
-          <div id="role-name" class="role-name">船员鹅</div>
-          <div id="alive-status" class="role-sub">存活中</div>
+      <div class="hud-right-col">
+        <div id="role-badge" class="role-badge-card glass-dark hidden">
+          <span id="role-icon">🐾</span>
+          <div>
+            <div id="role-name" class="role-name">船员动物</div>
+            <div id="alive-status" class="role-sub">存活中</div>
+          </div>
         </div>
+        <div id="hud-scores" class="hud-scores glass-dark"></div>
       </div>
     </div>
 
+    <div id="countdown-overlay" class="countdown-overlay hidden">3</div>
+
     <div id="task-channel-bar" class="task-channel-bar glass-dark hidden">
-      <div id="task-channel-label">正在做任务...</div>
+      <div id="task-channel-label">正在抢修设备...</div>
       <div class="task-bar-track"><div id="task-channel-fill" class="task-bar-fill gold"></div></div>
     </div>
 
@@ -145,92 +154,47 @@
       <div class="hud-bottom-left">
         <div class="emote-bar glass-dark">
           <button class="emote-btn" data-emote="1">👋</button>
-          <button class="emote-btn" data-emote="2">❓</button>
-          <button class="emote-btn" data-emote="3">🚨</button>
+          <button class="emote-btn" data-emote="2">🌊</button>
+          <button class="emote-btn" data-emote="3">🔥</button>
           <button class="emote-btn" data-emote="4">😂</button>
         </div>
         <button id="hud-leave-btn" class="btn btn-ghost btn-sm">退出</button>
       </div>
 
-      <div class="action-buttons">
-        <button id="btn-act-sabotage" class="action-btn dark hidden">
-          <span class="act-key">Q</span>
-          <span class="act-icon">🌑</span>
-          <span id="sabotage-text" class="act-label">停电</span>
+      <div class="skill-bar">
+        <button class="skill-pill glass-dark hidden" id="skill-megawave">
+          <span class="skill-key">Q</span>
+          <span class="skill-name" id="megawave-text">⛈️ 超级骇浪</span>
         </button>
-        <button id="btn-act-kill" class="action-btn danger hidden">
-          <span class="act-key">K</span>
-          <span class="act-icon">🔪</span>
-          <span id="kill-text" class="act-label">击倒</span>
+        <button class="skill-pill glass-dark" id="skill-repair">
+          <span class="skill-key">E</span>
+          <span class="skill-name" id="repair-text">🛠️ 抢修护盾</span>
         </button>
-        <button id="btn-act-report" class="action-btn alert">
-          <span class="act-key">R</span>
-          <span class="act-icon">🚨</span>
-          <span class="act-label">报告</span>
-        </button>
-        <button id="btn-act-interact" class="action-btn gold">
-          <span class="act-key">E</span>
-          <span class="act-icon">🛠️</span>
-          <span id="interact-text" class="act-label">交互</span>
-        </button>
+        <div class="skill-pill glass-dark" id="skill-dash">
+          <div class="skill-cd" id="skill-dash-cd"></div>
+          <span class="skill-key">Shift</span>
+          <span class="skill-name">冲刺推人</span>
+        </div>
+        <div class="skill-pill glass-dark" id="skill-bump">
+          <div class="skill-cd" id="skill-bump-cd"></div>
+          <span class="skill-key">F</span>
+          <span class="skill-name">震荡波</span>
+        </div>
+        <div class="skill-pill glass-dark">
+          <span class="skill-key">Space</span>
+          <span class="skill-name">跳跃</span>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- === ROLE REVEAL OVERLAY === -->
-  <div id="overlay-role" class="overlay hidden">
-    <div class="overlay-card glass role-reveal-card">
-      <div class="badge">你的本局秘密身份</div>
-      <div id="reveal-icon" class="reveal-big-icon">🪿</div>
-      <h2 id="reveal-role-name" class="winner-name">船员鹅</h2>
-      <p id="reveal-role-desc" class="subtitle"></p>
-    </div>
-  </div>
-
-  <!-- === EMERGENCY MEETING & VOTING === -->
-  <div id="overlay-meeting" class="overlay hidden">
-    <div class="meeting-card glass">
-      <div class="meeting-header">
-        <div>
-          <span class="badge">🚨 紧急甲板会议</span>
-          <h2 id="meeting-title">发现倒下的伙伴！</h2>
-        </div>
-        <div id="meeting-timer" class="meeting-timer">45s</div>
-      </div>
-
-      <div class="meeting-grid">
-        <div class="vote-pane">
-          <div id="vote-list" class="vote-list"></div>
-          <button id="btn-vote-skip" class="btn btn-secondary btn-sm skip-btn">⏭ 跳过投票</button>
-        </div>
-
-        <div class="chat-pane">
-          <div id="chat-log" class="chat-log"></div>
-          <form id="chat-form" class="chat-form">
-            <input id="chat-input" type="text" maxlength="60" placeholder="输入发言（回车发送）..." />
-            <button type="submit" class="btn btn-primary btn-sm">发送</button>
-          </form>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- === EJECT REVEAL === -->
-  <div id="overlay-eject" class="overlay hidden">
-    <div class="overlay-card glass">
-      <div class="badge">投票结果</div>
-      <h2 id="eject-title" class="winner-name">---</h2>
-      <p id="eject-sub" class="subtitle"></p>
-    </div>
-  </div>
-
   <!-- === GAME OVER === -->
   <div id="overlay-gameover" class="overlay hidden">
     <div class="overlay-card glass podium-card">
-      <div class="badge">对局结束</div>
+      <div class="badge">航行结算</div>
       <h2 id="gameover-title" class="winner-name">---</h2>
       <p id="gameover-reason" class="subtitle"></p>
-      <div id="gameover-roles" class="podium-list"></div>
+      <div id="gameover-list" class="podium-list"></div>
       <div class="btn-group">
         <button id="btn-play-again" class="btn btn-primary btn-lg">🔄 再来一局</button>
         <button id="btn-back-lobby" class="btn btn-secondary btn-lg">返回候船厅</button>
