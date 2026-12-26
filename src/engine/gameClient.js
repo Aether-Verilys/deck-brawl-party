@@ -2,19 +2,15 @@ import * as THREE from 'three';
 import { createOceanEnvironment } from '../scene/ocean.js';
 import { createCruiseShip } from '../scene/ship.js';
 import { createCharacterMesh } from '../scene/character.js';
-import { TASKS } from '../../shared/constants.js';
+import { ITEMS } from '../../shared/constants.js';
 
 function makeBeachBallMesh(radius) {
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 64;
+  c.width = 128; c.height = 64;
   const ctx = c.getContext('2d');
   const colors = ['#ff5a5f', '#ffffff', '#ffd166', '#2ec4b6', '#ffffff', '#4cc9f0'];
   const w = 128 / colors.length;
-  colors.forEach((col, i) => {
-    ctx.fillStyle = col;
-    ctx.fillRect(i * w, 0, w + 1, 64);
-  });
+  colors.forEach((col, i) => { ctx.fillStyle = col; ctx.fillRect(i * w, 0, w + 1, 64); });
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const mesh = new THREE.Mesh(
@@ -39,38 +35,38 @@ function makeSwimRingMesh(radius) {
     new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.3 })
   );
   stripe.rotation.x = Math.PI / 2;
-  const stripe2 = stripe.clone();
-  stripe2.rotation.z = Math.PI;
+  const stripe2 = stripe.clone(); stripe2.rotation.z = Math.PI;
   g.add(stripe, stripe2);
   return g;
 }
 
-function createTaskStationMesh(task) {
+function createCrateMesh(itemId) {
+  const item = ITEMS[itemId] || ITEMS.water;
   const g = new THREE.Group();
-  g.position.set(task.x, task.y, task.z);
+  const box = new THREE.Mesh(
+    new THREE.BoxGeometry(0.95, 0.9, 0.95),
+    new THREE.MeshStandardMaterial({ color: '#d49a5d', roughness: 0.7 })
+  );
+  box.position.y = 0.45;
+  box.castShadow = true;
+  g.add(box);
 
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: '#38bdf8',
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.9
-  });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.88, 24), ringMat);
+  const ribbon = new THREE.Mesh(
+    new THREE.BoxGeometry(1.02, 0.24, 1.02),
+    new THREE.MeshStandardMaterial({ color: item.color, emissive: item.color, emissiveIntensity: 0.45, roughness: 0.3 })
+  );
+  ribbon.position.y = 0.48;
+  g.add(ribbon);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.68, 0.9, 20),
+    new THREE.MeshBasicMaterial({ color: item.color, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+  );
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.08;
+  ring.position.y = 0.06;
   g.add(ring);
 
-  const crystalMat = new THREE.MeshStandardMaterial({
-    color: '#38bdf8',
-    emissive: '#0284c7',
-    emissiveIntensity: 0.65,
-    roughness: 0.2
-  });
-  const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.32), crystalMat);
-  crystal.position.y = 1.15;
-  g.add(crystal);
-
-  g.userData = { ring, crystal };
+  g.userData = { ring, box };
   return g;
 }
 
@@ -89,7 +85,7 @@ export class GameClient {
     this.scene.fog = this.fog;
 
     this.camera = new THREE.PerspectiveCamera(56, 1, 0.3, 400);
-    this.camera.position.set(0, 14, 24);
+    this.camera.position.set(0, 18, 34);
 
     this.hemiLight = new THREE.HemisphereLight('#dff6ff', '#d4a373', 1.15);
     this.scene.add(this.hemiLight);
@@ -99,8 +95,8 @@ export class GameClient {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 95;
-    const d = 24;
+    this.sunLight.shadow.camera.far = 110;
+    const d = 30;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -116,15 +112,8 @@ export class GameClient {
     this.ship = createCruiseShip(this.scene);
     this.deckObjects = this.ship.group;
 
-    this.taskMeshes = new Map();
-    for (const t of TASKS) {
-      const m = createTaskStationMesh(t);
-      m.visible = false;
-      this.deckObjects.add(m);
-      this.taskMeshes.set(t.id, m);
-    }
-
     this.characterMeshes = new Map();
+    this.crateMeshes = new Map();
     this.hazardMeshes = new Map();
     this.particles = [];
     this.shockwaves = [];
@@ -134,7 +123,7 @@ export class GameClient {
 
     this.camYaw = 0;
     this.camPitch = 0.48;
-    this.camDist = 13.5;
+    this.camDist = 13.8;
     this.camTarget = new THREE.Vector3(0, 1.5, 1.5);
     this.shakeTime = 0;
     this.shakePower = 0;
@@ -168,13 +157,12 @@ export class GameClient {
     });
     window.addEventListener('pointerup', () => { this.isDragging = false; });
     this.canvas.addEventListener('wheel', (e) => {
-      this.camDist = Math.max(7.0, Math.min(20.0, this.camDist + e.deltaY * 0.008));
+      this.camDist = Math.max(7.2, Math.min(22.0, this.camDist + e.deltaY * 0.008));
     }, { passive: true });
   }
 
   orbit(deltaYaw) { this.camYaw += deltaYaw; }
   getCameraYaw() { return this.camYaw; }
-
   shake(power = 0.38, duration = 0.22) {
     this.shakePower = Math.max(this.shakePower, power);
     this.shakeTime = Math.max(this.shakeTime, duration);
@@ -195,17 +183,15 @@ export class GameClient {
     if (!state) return;
 
     const me = state.me;
-    const viewerIsTM = state.mode === 'sabotage' && me?.role === 'troublemaker';
-
     const seen = new Set();
     for (const p of state.players) {
       seen.add(p.id);
       const isLocal = p.id === this.localPlayerId;
-      const isEnemyMate = viewerIsTM && !isLocal && p.role === 'troublemaker';
+      const isRival = Boolean(me?.rival?.id === p.id);
       let entry = this.characterMeshes.get(p.id);
       if (!entry || entry.animal !== p.animal) {
         if (entry) this.deckObjects.remove(entry.root);
-        entry = createCharacterMesh(p, isLocal, isEnemyMate);
+        entry = createCharacterMesh(p, isLocal, isRival);
         entry.animal = p.animal;
         this.deckObjects.add(entry.root);
         this.characterMeshes.set(p.id, entry);
@@ -215,13 +201,32 @@ export class GameClient {
       entry.targetYaw = p.yaw;
       entry.root.visible = p.alive;
       entry.shieldBubble.visible = Boolean(p.shield && p.alive);
-      entry.setEnemyMate(isEnemyMate);
+      entry.setEnemyMate(isRival);
       entry.setEmote(p.emote || null);
     }
     for (const [id, entry] of this.characterMeshes.entries()) {
       if (!seen.has(id)) {
         this.deckObjects.remove(entry.root);
         this.characterMeshes.delete(id);
+      }
+    }
+
+    // Supply crates
+    const seenCrates = new Set();
+    for (const c of state.crates || []) {
+      seenCrates.add(c.id);
+      let mesh = this.crateMeshes.get(c.id);
+      if (!mesh) {
+        mesh = createCrateMesh(c.itemId);
+        this.deckObjects.add(mesh);
+        this.crateMeshes.set(c.id, mesh);
+      }
+      mesh.position.set(c.x, c.y, c.z);
+    }
+    for (const [id, mesh] of this.crateMeshes.entries()) {
+      if (!seenCrates.has(id)) {
+        this.deckObjects.remove(mesh);
+        this.crateMeshes.delete(id);
       }
     }
 
@@ -245,21 +250,15 @@ export class GameClient {
         this.hazardMeshes.delete(id);
       }
     }
-
-    // Task stations
-    const myTasks = new Map((me?.tasks || []).map(t => [t.id, t.done]));
-    const showTasks = state.state === 'playing' && me?.role !== 'troublemaker';
-    for (const [taskId, mesh] of this.taskMeshes.entries()) {
-      mesh.visible = Boolean(showTasks && myTasks.has(taskId) && !myTasks.get(taskId));
-    }
   }
 
   clearEntities() {
     for (const e of this.characterMeshes.values()) this.deckObjects.remove(e.root);
     this.characterMeshes.clear();
+    for (const m of this.crateMeshes.values()) this.deckObjects.remove(m);
+    this.crateMeshes.clear();
     for (const m of this.hazardMeshes.values()) this.deckObjects.remove(m);
     this.hazardMeshes.clear();
-    for (const m of this.taskMeshes.values()) m.visible = false;
     this.latestState = null;
   }
 
@@ -344,98 +343,65 @@ export class GameClient {
     const roll = st ? st.shipRoll : 0;
     const pitch = st ? st.shipPitch : 0;
     const waveInt = st ? st.waveIntensity : 0;
-    const megaStorm = Boolean(st?.megaStormActive);
+    const wid = st?.weather?.id || 'calm';
 
-    // Stormy atmosphere darkening during mega waves
-    const targetSun = megaStorm ? 0.55 : (waveInt > 0.4 ? 1.25 : 2.0);
-    const targetHemi = megaStorm ? 0.55 : 1.15;
-    const targetFog = megaStorm ? 0.015 : 0.005;
+    // Dynamic Lifeboat Weather Lighting!
+    let targetSun = 2.0, targetHemi = 1.15, targetFogD = 0.005, targetFogCol = '#c8efff';
+    if (wid === 'storm') { targetSun = 0.58; targetHemi = 0.55; targetFogD = 0.014; targetFogCol = '#334155'; }
+    else if (wid === 'wave') { targetSun = 1.15; targetHemi = 0.9; targetFogD = 0.008; targetFogCol = '#94a3b8'; }
+    else if (wid === 'sun') { targetSun = 2.7; targetHemi = 1.3; targetFogD = 0.004; targetFogCol = '#fde68a'; }
+
     this.sunLight.intensity += (targetSun - this.sunLight.intensity) * Math.min(1, dt * 3);
     this.hemiLight.intensity += (targetHemi - this.hemiLight.intensity) * Math.min(1, dt * 3);
-    this.fog.density += (targetFog - this.fog.density) * Math.min(1, dt * 3);
-    this.fog.color.lerp(new THREE.Color(megaStorm ? '#334155' : '#c8efff'), Math.min(1, dt * 3));
+    this.fog.density += (targetFogD - this.fog.density) * Math.min(1, dt * 3);
+    this.fog.color.lerp(new THREE.Color(targetFogCol), Math.min(1, dt * 3));
 
     this.ocean.update(time, waveInt);
     const localMeshForCutaway = this.localPlayerId ? this.characterMeshes.get(this.localPlayerId) : null;
-    const localY = localMeshForCutaway?.data?.y ?? 0;
-    this.ship.update(time, roll, pitch, localY);
+    this.ship.update(time, roll, pitch, localMeshForCutaway?.data?.y ?? 0);
 
-    for (const mesh of this.taskMeshes.values()) {
-      if (!mesh.visible) continue;
-      mesh.userData.crystal.rotation.y = time * 2.4;
-      mesh.userData.crystal.position.y = 1.15 + Math.sin(time * 3.8) * 0.16;
-      mesh.userData.ring.scale.setScalar(1 + Math.sin(time * 4.5) * 0.12);
+    for (const mesh of this.crateMeshes.values()) {
+      mesh.userData.box.rotation.y = time * 1.4;
+      mesh.userData.box.position.y = 0.45 + Math.sin(time * 3.2) * 0.08;
+      mesh.userData.ring.scale.setScalar(1 + Math.sin(time * 4.2) * 0.1);
     }
 
     for (const [id, entry] of this.characterMeshes.entries()) {
       const p = entry.data;
       if (!p) continue;
       entry.root.position.lerp(entry.targetPos, Math.min(1, dt * 16));
-
       let diff = entry.targetYaw - entry.root.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       entry.root.rotation.y += diff * Math.min(1, dt * 14);
-
       const speed = Math.hypot(p.vx || 0, p.vz || 0);
       if (speed > 0.6 && p.grounded) {
         const w = Math.sin(time * 14 + id.length);
-        entry.armL.rotation.x = w * 0.9;
-        entry.armR.rotation.x = -w * 0.9;
-        entry.footL.position.z = 0.06 + w * 0.18;
-        entry.footR.position.z = 0.06 - w * 0.18;
+        entry.armL.rotation.x = w * 0.9; entry.armR.rotation.x = -w * 0.9;
+        entry.footL.position.z = 0.06 + w * 0.18; entry.footR.position.z = 0.06 - w * 0.18;
         entry.bodyPivot.position.y = Math.abs(w) * 0.13;
       } else {
-        entry.armL.rotation.x *= 0.85;
-        entry.armR.rotation.x *= 0.85;
+        entry.armL.rotation.x *= 0.85; entry.armR.rotation.x *= 0.85;
         entry.bodyPivot.position.y = Math.sin(time * 3.2 + id.length) * 0.04;
       }
-
-      if (p.dashing) {
-        entry.bodyPivot.rotation.x = 0.35;
-        entry.bodyPivot.scale.set(0.92, 0.94, 1.14);
-      } else if (p.stunned) {
-        entry.bodyPivot.rotation.x = -0.25;
-        entry.bodyPivot.rotation.z = Math.sin(time * 28) * 0.2;
-      } else {
-        entry.bodyPivot.rotation.x *= 0.85;
-        entry.bodyPivot.rotation.z *= 0.85;
-        entry.bodyPivot.scale.lerp(new THREE.Vector3(1, 1, 1), 0.2);
-      }
+      if (p.dashing) { entry.bodyPivot.rotation.x = 0.35; entry.bodyPivot.scale.set(0.92, 0.94, 1.14); }
+      else if (p.stunned) { entry.bodyPivot.rotation.x = -0.25; entry.bodyPivot.rotation.z = Math.sin(time * 28) * 0.2; }
+      else { entry.bodyPivot.rotation.x *= 0.85; entry.bodyPivot.rotation.z *= 0.85; entry.bodyPivot.scale.lerp(new THREE.Vector3(1, 1, 1), 0.2); }
     }
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
-      const pt = this.particles[i];
-      pt.age += dt;
-      if (pt.age >= pt.life) {
-        pt.parent.remove(pt.mesh);
-        pt.mesh.geometry.dispose();
-        pt.mesh.material.dispose();
-        this.particles.splice(i, 1);
-        continue;
-      }
-      pt.vel.y -= 14 * dt;
-      pt.mesh.position.addScaledVector(pt.vel, dt);
-      pt.mesh.rotation.x += dt * 4;
-      pt.mesh.material.opacity = 1 - pt.age / pt.life;
+      const pt = this.particles[i]; pt.age += dt;
+      if (pt.age >= pt.life) { pt.parent.remove(pt.mesh); pt.mesh.geometry.dispose(); pt.mesh.material.dispose(); this.particles.splice(i, 1); continue; }
+      pt.vel.y -= 14 * dt; pt.mesh.position.addScaledVector(pt.vel, dt); pt.mesh.material.opacity = 1 - pt.age / pt.life;
     }
 
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const sw = this.shockwaves[i];
-      sw.age += dt;
-      if (sw.age >= sw.maxAge) {
-        this.deckObjects.remove(sw.mesh);
-        sw.mesh.geometry.dispose();
-        sw.mesh.material.dispose();
-        this.shockwaves.splice(i, 1);
-        continue;
-      }
-      const t = sw.age / sw.maxAge;
-      sw.mesh.scale.setScalar(1 + t * 4.2);
-      sw.mesh.material.opacity = (1 - t) * 0.85;
+      const sw = this.shockwaves[i]; sw.age += dt;
+      if (sw.age >= sw.maxAge) { this.deckObjects.remove(sw.mesh); sw.mesh.geometry.dispose(); sw.mesh.material.dispose(); this.shockwaves.splice(i, 1); continue; }
+      const t = sw.age / sw.maxAge; sw.mesh.scale.setScalar(1 + t * 4.2); sw.mesh.material.opacity = (1 - t) * 0.85;
     }
 
-    const inMatch = st && (st.state === 'playing' || st.state === 'countdown');
+    const inMatch = st && (st.state === 'playing' || st.state === 'secret_reveal');
     const localEntry = this.localPlayerId ? this.characterMeshes.get(this.localPlayerId) : null;
 
     if (inMatch && localEntry && localEntry.data?.alive) {

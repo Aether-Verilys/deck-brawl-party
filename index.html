@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>动物邮轮：骇浪求生 · Animal Cruise</title>
+  <title>骇浪求生：动物邮轮桌游版 · Lifeboat Cruise</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
@@ -15,9 +15,9 @@
   <!-- === HOME SCREEN === -->
   <section id="screen-home" class="screen active">
     <div class="hero-card glass">
-      <div class="badge">🐾 3D 立体游轮 · 多人联机动物派对</div>
-      <h1 class="title">动物邮轮：骇浪求生</h1>
-      <p class="subtitle">无投票纯动作！躲避巨浪、抢修护盾、爬上三层甲板、把对手推下大海！</p>
+      <div class="badge">🃏 经典桌游《骇浪求生》 × 3D 四层立体动物邮轮</div>
+      <h1 class="title">骇浪求生：动物邮轮</h1>
+      <p class="subtitle">无投票！暗抽「好友/仇敌」身份牌 · 抢物资 · 躲天气 · 坚持到救援抵达！</p>
 
       <div class="form-row">
         <input id="input-name" type="text" maxlength="12" placeholder="输入你的动物昵称" />
@@ -54,7 +54,8 @@
         <span><kbd>Space</kbd> 跳跃</span>
         <span><kbd>Shift</kbd> 冲刺推人</span>
         <span><kbd>F</kbd> 震荡波</span>
-        <span><kbd>E</kbd> 抢修拿护盾</span>
+        <span><kbd>E</kbd> 捡物资</span>
+        <span><kbd>1/2/3</kbd> 用物资</span>
       </div>
     </div>
   </section>
@@ -64,7 +65,7 @@
     <div class="lobby-card glass">
       <div class="lobby-header">
         <div>
-          <span class="badge">三层游轮候船厅</span>
+          <span class="badge">四层游轮候船厅 · Lifeboat</span>
           <h2 class="room-code-wrap">房间号：<span id="lobby-code" class="room-code">----</span></h2>
         </div>
         <div class="lobby-header-actions">
@@ -80,8 +81,13 @@
         </div>
 
         <div class="lobby-section">
-          <h3>选择玩法（无投票·纯实时）</h3>
-          <div id="mode-cards" class="mode-cards"></div>
+          <h3>《骇浪求生》桌游规则</h3>
+          <div class="rule-card">
+            <div>❤️ <b>秘密好友</b>：救援抵达时 TA 仍存活 → <b>+30 分</b>！</div>
+            <div>🗡️ <b>秘密仇敌</b>：想办法让 TA 落水/中暑倒下 → <b>+30 分</b>！</div>
+            <div>🎁 <b>甲板物资</b>：淡水回体力、救生圈护盾、船桨平浪、信号弹击飞、💎珠宝 <b>+15 分</b>！</div>
+            <div>📜 <b>天气牌</b>：<b>烈日暴晒</b>/<b>侧舷骇浪</b>时快钻进 <b>0 层底舱引擎室</b> 避难！</div>
+          </div>
 
           <div class="setting-row">
             <label>总人数（含 AI 动物）</label>
@@ -91,21 +97,12 @@
               <button id="btn-bot-plus" class="btn-step">+</button>
             </div>
           </div>
-
-          <div class="setting-row" id="tm-setting-row">
-            <label>捣蛋动物数量（潜伏战）</label>
-            <div class="stepper">
-              <button id="btn-tm-minus" class="btn-step">−</button>
-              <span id="tm-count-val">1</span>
-              <button id="btn-tm-plus" class="btn-step">+</button>
-            </div>
-          </div>
         </div>
       </div>
 
       <div class="lobby-footer">
-        <div id="host-wait-msg" class="wait-msg">等待房主起航...</div>
-        <button id="btn-start" class="btn btn-primary btn-lg">🚢 拉响汽笛，迎战骇浪！</button>
+        <div id="host-wait-msg" class="wait-msg">等待房主发牌启航...</div>
+        <button id="btn-start" class="btn btn-primary btn-lg">🃏 暗发好友/仇敌牌，开船！</button>
       </div>
     </div>
   </section>
@@ -113,62 +110,48 @@
   <!-- === IN-GAME HUD === -->
   <section id="screen-hud" class="screen hud-layer">
     <div class="hud-top">
-      <div class="task-panel glass-dark">
-        <div class="task-bar-head">
-          <span>🛠️ 甲板稳固抢修</span>
-          <span id="task-ratio-text">0/0</span>
+      <!-- Secret Lifeboat Identity Panel -->
+      <div class="secret-panel glass-dark">
+        <div class="hp-head">
+          <span>❤️ 体力值</span>
+          <span id="hp-text">100</span>
         </div>
-        <div class="task-bar-track"><div id="task-bar-fill" class="task-bar-fill"></div></div>
-        <div id="shield-pill" class="shield-pill hidden">🛡️ 护盾激活（可抵挡1次撞击）</div>
-        <div id="my-task-list" class="my-task-list"></div>
+        <div class="task-bar-track"><div id="hp-bar-fill" class="task-bar-fill hp"></div></div>
+        <div id="shield-pill" class="shield-pill hidden">🛡️ 救生圈护盾激活</div>
+        <div class="secret-cards-mini">
+          <div class="secret-line ally">❤️ 好友：<b id="mini-ally">---</b></div>
+          <div class="secret-line rival">🗡️ 仇敌：<b id="mini-rival">---</b></div>
+        </div>
       </div>
 
+      <!-- Weather Deck & Rescue Timer -->
       <div class="center-pills">
         <div class="timer-row">
+          <div id="hud-day-pill" class="hud-pill glass-dark">第 1 天</div>
           <div id="hud-deck-pill" class="hud-pill glass-dark">📍 1层主甲板</div>
-          <div id="hud-timer" class="hud-timer glass-dark">90</div>
+          <div id="hud-timer" class="hud-timer glass-dark">96</div>
         </div>
-        <div id="wave-banner" class="wave-banner hidden">🌊 骇浪来袭！抓稳甲板或上高层！</div>
+        <div id="weather-banner" class="weather-banner">☀️ 风平浪静 · 搜集物资牌</div>
       </div>
 
-      <div class="hud-right-col">
-        <div id="role-badge" class="role-badge-card glass-dark hidden">
-          <span id="role-icon">🐾</span>
-          <div>
-            <div id="role-name" class="role-name">船员动物</div>
-            <div id="alive-status" class="role-sub">存活中</div>
-          </div>
-        </div>
-        <div id="hud-scores" class="hud-scores glass-dark"></div>
-      </div>
-    </div>
-
-    <div id="countdown-overlay" class="countdown-overlay hidden">3</div>
-
-    <div id="task-channel-bar" class="task-channel-bar glass-dark hidden">
-      <div id="task-channel-label">正在抢修设备...</div>
-      <div class="task-bar-track"><div id="task-channel-fill" class="task-bar-fill gold"></div></div>
+      <!-- Alive Roster -->
+      <div id="hud-scores" class="hud-scores glass-dark"></div>
     </div>
 
     <div class="hud-bottom">
       <div class="hud-bottom-left">
-        <div class="emote-bar glass-dark">
-          <button class="emote-btn" data-emote="1">👋</button>
-          <button class="emote-btn" data-emote="2">🌊</button>
-          <button class="emote-btn" data-emote="3">🔥</button>
-          <button class="emote-btn" data-emote="4">😂</button>
+        <!-- Inventory Item Cards -->
+        <div id="inventory-bar" class="inventory-bar glass-dark">
+          <span class="inv-hint">物资牌 (1-3):</span>
+          <div id="inv-slots" class="inv-slots"></div>
         </div>
         <button id="hud-leave-btn" class="btn btn-ghost btn-sm">退出</button>
       </div>
 
       <div class="skill-bar">
-        <button class="skill-pill glass-dark hidden" id="skill-megawave">
-          <span class="skill-key">Q</span>
-          <span class="skill-name" id="megawave-text">⛈️ 超级骇浪</span>
-        </button>
-        <button class="skill-pill glass-dark" id="skill-repair">
+        <button class="skill-pill glass-dark" id="skill-loot">
           <span class="skill-key">E</span>
-          <span class="skill-name" id="repair-text">🛠️ 抢修护盾</span>
+          <span class="skill-name">🎁 捡物资</span>
         </button>
         <div class="skill-pill glass-dark" id="skill-dash">
           <div class="skill-cd" id="skill-dash-cd"></div>
@@ -188,13 +171,33 @@
     </div>
   </section>
 
-  <!-- === GAME OVER === -->
+  <!-- === SECRET CARD REVEAL === -->
+  <div id="overlay-secret" class="overlay hidden">
+    <div class="overlay-card glass secret-reveal-card">
+      <div class="badge">🃏 秘密发牌完成 · 切勿泄露！</div>
+      <h2 class="winner-name">你的本局秘密目标</h2>
+      <div class="reveal-cards-row">
+        <div class="reveal-box ally-box">
+          <div class="rb-label">❤️ 秘密好友 (+30分)</div>
+          <div id="rev-ally-name" class="rb-name">---</div>
+          <div class="rb-sub">保证 TA 存活到救援抵达</div>
+        </div>
+        <div class="reveal-box rival-box">
+          <div class="rb-label">🗡️ 秘密仇敌 (+30分)</div>
+          <div id="rev-rival-name" class="rb-name">---</div>
+          <div class="rb-sub">想办法把 TA 弄下大海！</div>
+        </div>
+      </div>
+      <p class="subtitle">同时搜集四层甲板物资（特别是💎珠宝 +15分），活到救援舰抵达！</p>
+    </div>
+  </div>
+
+  <!-- === GAME OVER / LIFEBOAT SCORING === -->
   <div id="overlay-gameover" class="overlay hidden">
-    <div class="overlay-card glass podium-card">
-      <div class="badge">航行结算</div>
+    <div class="overlay-card glass score-card">
+      <div class="badge">🚢 救援舰抵达 · 最终计分揭晓</div>
       <h2 id="gameover-title" class="winner-name">---</h2>
-      <p id="gameover-reason" class="subtitle"></p>
-      <div id="gameover-list" class="podium-list"></div>
+      <div id="gameover-list" class="score-table"></div>
       <div class="btn-group">
         <button id="btn-play-again" class="btn btn-primary btn-lg">🔄 再来一局</button>
         <button id="btn-back-lobby" class="btn btn-secondary btn-lg">返回候船厅</button>

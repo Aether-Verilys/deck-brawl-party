@@ -12,9 +12,7 @@ const ROOT = path.resolve(__dirname, '..');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, {
-  cors: { origin: '*' }
-});
+const io = new Server(server, { cors: { origin: '*' } });
 
 const rooms = new Map();
 const socketRoom = new Map();
@@ -22,20 +20,21 @@ const socketRoom = new Map();
 function genRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
-  for (let i = 0; i < 4; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
+  for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
   return rooms.has(code) ? genRoomCode() : code;
 }
 
 function getOrCreateRoom(code, hostId) {
   const upper = (code || '').toUpperCase().trim();
   if (rooms.has(upper)) return rooms.get(upper);
-  const room = new GameRoom(
-    upper || genRoomCode(),
-    hostId,
-    (roomCode, event, payload) => io.to(roomCode).emit('event', { type: event, payload })
-  );
+  const room = new GameRoom(upper || genRoomCode(), hostId, (roomCode, event, payload) => {
+    if (event === 'toast_one' && payload?.playerId) {
+      const sock = io.sockets.sockets.get(payload.playerId);
+      if (sock) sock.emit('event', { type: 'toast', payload: { text: payload.text } });
+    } else {
+      io.to(roomCode).emit('event', { type: event, payload });
+    }
+  });
   rooms.set(room.code, room);
   return room;
 }
@@ -73,8 +72,7 @@ io.on('connection', (socket) => {
     const room = getOrCreateRoom(code, socket.id);
     const player = room.addHuman(socket.id, data?.name, data?.animal, data?.color, data?.hat);
     if (!player) { cb?.({ ok: false, error: '房间已满' }); return; }
-    socket.join(code);
-    socketRoom.set(socket.id, code);
+    socket.join(code); socketRoom.set(socket.id, code);
     cb?.({ ok: true, code, playerId: socket.id });
     broadcastRoomState(room);
   });
@@ -86,8 +84,7 @@ io.on('connection', (socket) => {
     if (!room) { cb?.({ ok: false, error: '找不到该房间号' }); return; }
     const player = room.addHuman(socket.id, data?.name, data?.animal, data?.color, data?.hat);
     if (!player) { cb?.({ ok: false, error: '房间已满 (最多8人)' }); return; }
-    socket.join(code);
-    socketRoom.set(socket.id, code);
+    socket.join(code); socketRoom.set(socket.id, code);
     cb?.({ ok: true, code, playerId: socket.id });
     broadcastRoomState(room);
   });
@@ -100,9 +97,8 @@ io.on('connection', (socket) => {
     }
     if (!room) room = getOrCreateRoom(genRoomCode(), socket.id);
     const player = room.addHuman(socket.id, data?.name, data?.animal, data?.color, data?.hat);
-    if (!player) { cb?.({ ok: false, error: '加入失败，请重试' }); return; }
-    socket.join(room.code);
-    socketRoom.set(socket.id, room.code);
+    if (!player) { cb?.({ ok: false, error: '加入失败' }); return; }
+    socket.join(room.code); socketRoom.set(socket.id, room.code);
     cb?.({ ok: true, code: room.code, playerId: socket.id });
     broadcastRoomState(room);
   });
@@ -133,14 +129,14 @@ io.on('connection', (socket) => {
     if (room) room.setInput(socket.id, input || {});
   });
 
-  socket.on('action_interact', () => {
+  socket.on('action_loot', () => {
     const room = rooms.get(socketRoom.get(socket.id));
-    if (room) room.attemptInteract(socket.id);
+    if (room) room.attemptLoot(socket.id);
   });
 
-  socket.on('action_megawave', () => {
+  socket.on('use_item', (slot) => {
     const room = rooms.get(socketRoom.get(socket.id));
-    if (room) room.attemptMegaWave(socket.id);
+    if (room) room.useItem(socket.id, slot);
   });
 
   socket.on('emote', (emoteId) => {
@@ -162,5 +158,5 @@ setInterval(() => {
 
 const PORT = Number(process.env.PORT) || 3000;
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🐾 Animal Cruise: Storm Survival running at http://localhost:${PORT}`);
+  console.log(`🛟 Lifeboat Animal Cruise (骇浪求生桌游版) running at http://localhost:${PORT}`);
 });
