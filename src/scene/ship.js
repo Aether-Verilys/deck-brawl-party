@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SHIP, BOARDING_LADDERS, HULL_CELLS, getShipHalfWidthAtZ } from '../../shared/constants.js';
+import { SHIP, BOARDING_LADDERS, SHIP_VOXELS, getShipHalfWidthAtZ } from '../../shared/constants.js';
 
 function createWoodDeckTexture() {
   const c = document.createElement('canvas');
@@ -211,18 +211,38 @@ export function createCruiseShip(scene) {
     shipGroup.add(p);
   });
 
-  // === TIER 1: GRAND MAIN DECK (with real physical stairwell holes!) ===
-  const deckShape = buildShipShape(0, true);
-  const deckGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.28, bevelEnabled: false });
-  deckGeo.rotateX(-Math.PI / 2);
-  const deckMat = new THREE.MeshStandardMaterial({
-    map: woodTex, roughness: 0.75, transparent: true, opacity: 1.0
-  });
-  cutawayMats.push(deckMat);
-  const deck = new THREE.Mesh(deckGeo, deckMat);
-  deck.position.y = -0.28;
-  deck.receiveShadow = true;
-  shipGroup.add(deck);
+  // === TIER 1: REAL BREAKABLE VOXEL MAIN DECK (98 discrete wooden blocks!) ===
+  // Plus 32 discrete outer waterline Hull Wall voxels!
+  // Destroying a deck voxel opens a REAL physical fall-through hole!
+  // Destroying a hull voxel sprays water & kills local buoyancy!
+  const voxelMeshes = new Map();
+  const intactDeckMat = new THREE.MeshStandardMaterial({ color: '#d49a5d', roughness: 0.72, transparent: true, opacity: 1.0 });
+  const intactDeckAltMat = new THREE.MeshStandardMaterial({ color: '#c88c50', roughness: 0.75, transparent: true, opacity: 1.0 });
+  const crackedDeckMat = new THREE.MeshStandardMaterial({ color: '#b45309', emissive: '#78350f', emissiveIntensity: 0.35, roughness: 0.85, transparent: true, opacity: 1.0 });
+  const intactHullMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.45 });
+  const crackedHullMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#b45309', emissiveIntensity: 0.45, roughness: 0.6 });
+  const leakMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72 });
+  cutawayMats.push(intactDeckMat, intactDeckAltMat, crackedDeckMat);
+
+  for (const v of SHIP_VOXELS) {
+    const isHull = v.kind === 'hull';
+    const baseMat = isHull ? intactHullMat : (((v.id % 2) === 0) ? intactDeckMat : intactDeckAltMat);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(v.sx, v.sy, v.sz), baseMat);
+    mesh.position.set(v.x, v.kind === 'deck' ? -v.sy / 2 : v.y, v.z);
+    mesh.castShadow = isHull;
+    mesh.receiveShadow = true;
+    shipGroup.add(mesh);
+
+    let geyser = null;
+    if (isHull) {
+      geyser = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.78, 3.8, 8, 1, true), leakMat);
+      geyser.position.set(v.x, v.y + 1.9, v.z);
+      geyser.visible = false;
+      shipGroup.add(geyser);
+    }
+
+    voxelMeshes.set(v.id, { v, mesh, baseMat, geyser, isHull });
+  }
 
   // Glowing safety curb outlining each floor hole so players immediately spot the stairs DOWN to Tier 0!
   const hatchTrimMat = new THREE.MeshBasicMaterial({ color: '#fbbf24' });
@@ -566,77 +586,33 @@ export function createCruiseShip(scene) {
     shipGroup.add(lg);
   }
 
-  // === 8 DESTRUCTIBLE BUOYANCY HULL COMPARTMENT PANELS & LEAK GEYSERS ===
-  const hullPanelMap = new Map();
-  for (const c of HULL_CELLS) {
-    const g = new THREE.Group();
-    g.position.set(c.x, 0.04, c.z);
-
-    // Subtle colored deck structural plate showing intact/damaged/breached state
-    const mat = new THREE.MeshBasicMaterial({
-      color: '#10b981', transparent: true, opacity: 0.14, depthWrite: false
-    });
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(c.w * 0.72, 0.05, c.l * 0.72), mat);
-    g.add(plate);
-
-    // Glowing crack border frame (lights up orange/red when damaged or breached!)
-    const borderMat = new THREE.MeshBasicMaterial({
-      color: '#ef4444', transparent: true, opacity: 0, side: THREE.DoubleSide
-    });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.55, 16), borderMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.06;
-    g.add(ring);
-
-    // Animated water geyser jet spraying up when hull compartment is BREACHED!
-    const geyserMat = new THREE.MeshBasicMaterial({
-      color: '#38bdf8', transparent: true, opacity: 0.72
-    });
-    const geyser = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.95, 3.6, 10, 1, true), geyserMat);
-    geyser.position.y = 1.6;
-    geyser.visible = false;
-    g.add(geyser);
-
-    shipGroup.add(g);
-    hullPanelMap.set(c.id, { group: g, mat, borderMat, ring, geyser });
-  }
-
   scene.add(shipGroup);
 
   let currentAlpha = 1.0;
 
   return {
     group: shipGroup,
-    update(time, shipRoll = 0, shipPitch = 0, localPlayerY = 0, waterLevel = SHIP.BASE_WATER_Y, shipY = 0, hullState = null) {
+    update(time, shipRoll = 0, shipPitch = 0, localPlayerY = 0, waterLevel = SHIP.BASE_WATER_Y, shipY = 0, destroyedIds = null, damagedArr = null) {
       shipGroup.rotation.z = -shipRoll;
       shipGroup.rotation.x = shipPitch;
       shipGroup.position.y = shipY;
 
-      // Update destructible hull compartment visuals & breach geysers!
-      if (hullState) {
-        for (const h of hullState) {
-          const entry = hullPanelMap.get(h.id);
-          if (!entry) continue;
-          if (h.broken) {
-            entry.mat.color.set('#dc2626');
-            entry.mat.opacity = 0.35 + Math.sin(time * 8) * 0.12;
-            entry.borderMat.color.set('#ef4444');
-            entry.borderMat.opacity = 0.85;
-            entry.ring.scale.setScalar(1 + Math.sin(time * 6) * 0.18);
-            entry.geyser.visible = true;
-            entry.geyser.scale.set(1 + Math.sin(time * 12) * 0.2, 0.8 + h.flood * 0.9 + Math.sin(time * 14) * 0.2, 1 + Math.sin(time * 12) * 0.2);
-          } else if (h.hp < 95) {
-            entry.mat.color.set('#f59e0b');
-            entry.mat.opacity = 0.25;
-            entry.borderMat.color.set('#fbbf24');
-            entry.borderMat.opacity = 0.55;
-            entry.geyser.visible = false;
-          } else {
-            entry.mat.color.set('#10b981');
-            entry.mat.opacity = 0.0;
-            entry.borderMat.opacity = 0;
-            entry.geyser.visible = false;
+      // Sync real destructible voxel visibility, cracked materials, and hull leak geysers!
+      const deadSet = destroyedIds ? new Set(destroyedIds) : null;
+      const dmgMap = damagedArr ? new Map(damagedArr) : null;
+      for (const [id, entry] of voxelMeshes.entries()) {
+        const isDead = deadSet ? deadSet.has(id) : false;
+        entry.mesh.visible = !isDead;
+        if (entry.geyser) {
+          entry.geyser.visible = isDead;
+          if (isDead) {
+            const pulse = 0.85 + Math.sin(time * 14 + id) * 0.22;
+            entry.geyser.scale.set(pulse, 0.9 + Math.sin(time * 12 + id) * 0.2, pulse);
           }
+        }
+        if (!isDead) {
+          const isDamaged = dmgMap ? dmgMap.has(id) : false;
+          entry.mesh.material = isDamaged ? (entry.isHull ? crackedHullMat : crackedDeckMat) : entry.baseMat;
         }
       }
 

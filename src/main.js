@@ -208,27 +208,18 @@ function handleState(state) {
   }
 
   showScreen('hud');
-  $('hud-act-pill').textContent = state.act?.name || '第一幕';
+  const leaks = state.leakCount ?? 0;
+  $('hud-act-pill').textContent = leaks > 0 ? `💦 漏水 ${leaks} 处` : '🧱 船体完好';
   $('hud-timer').textContent = Math.ceil(state.voyageTimeLeft);
 
-  // Live Ship Balance Tilt Needle + Hydrostatic Buoyancy % + 2x4 Mini-Hull Status Grid
+  // Live Hydrostatic Buoyancy % & Tilt Needle
   const pct = Math.max(5, Math.min(95, 50 + (state.rollTorque || 0) * 45));
   $('tilt-needle').style.left = `${pct}%`;
   const bpct = state.buoyancyPct ?? 100;
   const bpEl = $('buoyancy-pct');
   if (bpEl) {
     bpEl.textContent = `${bpct}%`;
-    bpEl.style.color = bpct < 50 ? '#f87171' : (bpct < 80 ? '#fbbf24' : '#34d399');
-  }
-  const grid = $('mini-hull-grid');
-  if (grid && state.hull) {
-    // Arrange row 1 = Port (left), row 2 = Starboard (right), bow -> stern
-    const order = ['p_bow', 'p_mid_f', 'p_mid_a', 'p_stern', 's_bow', 's_mid_f', 's_mid_a', 's_stern'];
-    grid.innerHTML = order.map((id) => {
-      const c = state.hull.find(h => h.id === id);
-      const cls = c?.broken ? 'broken' : (c && c.hp < 95 ? 'warn' : '');
-      return `<span class="hull-cell-dot ${cls}" title="${c?.name || ''} ${c?.hp ?? 100}%"></span>`;
-    }).join('');
+    bpEl.style.color = bpct < 55 ? '#f87171' : (bpct < 85 ? '#fbbf24' : '#34d399');
   }
 
   if (me) {
@@ -255,15 +246,12 @@ function handleState(state) {
       $('skill-interact').classList.add('highlight');
       $('skill-kick').classList.add('danger');
       $('interact-label').textContent = `扶 ${me.saveTargetName}`;
-    } else if (me.life === 'alive' && me.nearHullCell && (me.nearHullCell.broken || me.nearHullCell.hp < 100)) {
+    } else if (me.life === 'alive' && me.nearBrokenVoxel) {
       $('context-prompt').classList.remove('hidden');
-      const hc = me.nearHullCell;
-      $('context-text').textContent = hc.broken
-        ? `🚨 ${hc.name} 破洞进水中！ [E] 堵漏抢修 (+5分)`
-        : `🛠️ ${hc.name} 耐久 ${hc.hp}%  [E] 抢修 / [K] 踹破!`;
+      $('context-text').textContent = `破损体素在附近！ [E] 补好堵漏 (+6分) / [K] 继续踹爆!`;
       $('skill-interact').classList.add('highlight');
       $('skill-kick').classList.remove('danger');
-      $('interact-label').textContent = hc.broken ? '堵漏!' : '修船/扶人';
+      $('interact-label').textContent = '补洞堵漏!';
     } else {
       $('context-prompt').classList.add('hidden');
       $('skill-interact').classList.toggle('highlight', Boolean(me.nearLadder));
@@ -337,6 +325,7 @@ function handleServerEvent({ type, payload }) {
     );
     if (isImportant) toast(`💦 ${payload.name} 落海了！`, 1600);
   } else if (type === 'hit') client.spawnHitSparks(payload.x, payload.y, payload.z);
+  else if (type === 'voxel_break') client.spawnVoxelBreak(payload.x, payload.y, payload.z, payload.kind);
   else if (type === 'dash') client.spawnDashPuff(payload.x, payload.y, payload.z);
   else if (type === 'bump') client.spawnBumpRing(payload.x, payload.y, payload.z);
   else if (type === 'confetti') client.spawnConfettiBurst();

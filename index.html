@@ -20,8 +20,8 @@
       <p class="subtitle">Don't Save Me — 逐层沉没 · 真实重心倾船 · 救或踹心理战</p>
 
       <div class="three-hooks">
-        <span>💥 <b>可破坏船舱</b><br/>踢爆 8 舱进水喷泉</span>
-        <span>⚖️ <b>真实浮力物理</b><br/>哪边破洞哪边真沉！</span>
+        <span>🧱 <b>体素可破坏</b><br/>踹爆甲板开真洞、破船舷漏水</span>
+        <span>⚖️ <b>真实浮力物理</b><br/>不定时沉船，破哪边沉哪边！</span>
         <span>🆘 <b>救/踹博弈</b><br/>落海爬梯，暴露暗牌</span>
       </div>
 
@@ -79,8 +79,8 @@
         <div class="lobby-section">
           <h3>三条极简规则</h3>
           <div class="rule-card">
-            <div>1️⃣ <b>逐层沉没</b>：0层底舱满地💎珠宝，26秒开始涨水，一路打到3层屋顶！</div>
-            <div>2️⃣ <b>重心倾斜</b>：全船船员站位与<b>黑黄压舱铁箱</b>真实改变船体倾角！</div>
+            <div>1️⃣ <b>体素可破坏</b>：船<b>不会定时沉没</b>！但用 <b>K 踹 / F 震荡 / 铁箱砸</b> 能把甲板踹出真洞、把船舷踹穿漏水！</div>
+            <div>2️⃣ <b>真实浮力</b>：哪一侧船舷体素被毁得越多，那一侧就会失去浮力、真实进水倾斜！</div>
             <div>3️⃣ <b>别扶我！</b>：掉海不会秒死，可在 <b>8.5秒</b> 内游向<b>绿色上船口</b>自救；别人可按 <b>E 扶起</b> 或 <b>K 踹飞</b>，瞬间暴露秘密好友/仇敌！</div>
           </div>
 
@@ -115,13 +115,12 @@
       <!-- Center: Flood Act + Rescue Timer + LIVE Tilt Balance Meter! -->
       <div class="center-pills">
         <div class="timer-row">
-          <div id="hud-act-pill" class="hud-pill glass-dark">第一幕 · 底舱淘金</div>
+          <div id="hud-act-pill" class="hud-pill glass-dark">🧱 漏水 0 处</div>
           <div id="hud-deck-pill" class="hud-pill glass-dark">📍 1层主甲板</div>
           <div id="hud-timer" class="hud-timer glass-dark">88</div>
         </div>
         <div class="tilt-meter glass-dark">
           <span>浮力 <b id="buoyancy-pct" style="color:#34d399">100%</b></span>
-          <div id="mini-hull-grid" class="mini-hull-grid"></div>
           <div class="tilt-track">
             <div class="tilt-center"></div>
             <div id="tilt-needle" class="tilt-needle"></div>

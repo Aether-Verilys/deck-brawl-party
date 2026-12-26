@@ -123,42 +123,83 @@ export const ANIMALS = PROFESSIONS;
 export const ANIMAL_IDS = PROFESSION_IDS;
 export const HAT_STYLES = ['sailor', 'captain', 'bucket', 'visor', 'pirate', 'crown_hat'];
 
-// 8 Buoyancy Hull Compartments (2 Port/Starboard x 4 Bow-to-Stern)
-// Every compartment contributes REAL Archimedes upward force & torque!
-// Breaking a compartment floods it, kills its buoyancy, and physically sinks/tilts that corner!
-export const HULL_CELLS = [
-  { id: 'p_bow',   name: '左船头', side: -1, x: -7.5, z: -14.0, w: 7.4, l: 8.6 },
-  { id: 's_bow',   name: '右船头', side:  1, x:  7.5, z: -14.0, w: 7.4, l: 8.6 },
-  { id: 'p_mid_f', name: '左前舷', side: -1, x: -8.6, z:  -4.2, w: 5.6, l: 9.0 },
-  { id: 's_mid_f', name: '右前舷', side:  1, x:  8.6, z:  -4.2, w: 5.6, l: 9.0 },
-  { id: 'p_mid_a', name: '左后舷', side: -1, x: -8.6, z:   5.8, w: 5.6, l: 9.0 },
-  { id: 's_mid_a', name: '右后舷', side:  1, x:  8.6, z:   5.8, w: 5.6, l: 9.0 },
-  { id: 'p_stern', name: '左船尾', side: -1, x: -7.5, z:  16.0, w: 7.4, l: 8.8 },
-  { id: 's_stern', name: '右船尾', side:  1, x:  7.5, z:  16.0, w: 7.4, l: 8.8 }
-];
+// Discrete Breakable VOXEL Grid for Main Deck (y=0) & Outer Waterline Hull Walls!
+// Destroying a deck voxel opens a REAL physical fall-through hole!
+// Destroying a hull voxel triggers a water leak & permanently reduces buoyancy at that exact (x, z)!
+export const VOXEL_SIZE = 2.6;
+
+export function buildShipVoxels() {
+  const voxels = [];
+  let id = 1;
+
+  // 1. Main Deck breakable wooden plank voxels (y = 0)
+  for (let z = -19.5; z <= 21.0; z += VOXEL_SIZE) {
+    const hw = getShipHalfWidthAtZ(z) - 1.2;
+    for (let x = -hw; x <= hw; x += VOXEL_SIZE) {
+      // Snap cleanly centered across symmetry axis
+      const cx = Number(x.toFixed(2));
+      const cz = Number(z.toFixed(2));
+      // Skip central swimming pool
+      if (cx > SHIP.POOL.minX - 0.6 && cx < SHIP.POOL.maxX + 0.6 && cz > SHIP.POOL.minZ - 0.6 && cz < SHIP.POOL.maxZ + 0.6) continue;
+      // Skip wheelhouse cabin footprint
+      if (cx > SHIP.BRIDGE.minX - 0.5 && cx < SHIP.BRIDGE.maxX + 0.5 && cz > SHIP.BRIDGE.minZ - 0.5 && cz < SHIP.BRIDGE.maxZ + 0.5) continue;
+      // Skip permanent stairwell openings down to 0层底舱
+      if (isInFloorHole(cx, cz)) continue;
+      voxels.push({
+        id: id++,
+        kind: 'deck',
+        x: cx,
+        y: 0,
+        z: cz,
+        sx: VOXEL_SIZE - 0.08,
+        sy: 0.42,
+        sz: VOXEL_SIZE - 0.08
+      });
+    }
+  }
+
+  // 2. Outer Waterline Hull Wall voxels (breaking these causes REAL LEAKS & kills local buoyancy!)
+  const wallH = 3.1;
+  const wallY = -1.75;
+  for (let z = -15.5; z <= 20.5; z += 3.0) {
+    const hw = getShipHalfWidthAtZ(z);
+    // Port (-X) wall voxel
+    voxels.push({ id: id++, kind: 'hull', side: -1, x: Number((-hw + 0.3).toFixed(2)), y: wallY, z: Number(z.toFixed(2)), sx: 0.85, sy: wallH, sz: 2.86 });
+    // Starboard (+X) wall voxel
+    voxels.push({ id: id++, kind: 'hull', side: 1, x: Number((hw - 0.3).toFixed(2)), y: wallY, z: Number(z.toFixed(2)), sx: 0.85, sy: wallH, sz: 2.86 });
+  }
+  // Stern (+Z) waterline hull wall voxels
+  for (let x = -7.8; x <= 7.8; x += 3.1) {
+    voxels.push({ id: id++, kind: 'hull', side: 0, x: Number(x.toFixed(2)), y: wallY, z: 23.2, sx: 2.95, sy: wallH, sz: 0.85 });
+  }
+
+  return voxels;
+}
+
+export const SHIP_VOXELS = buildShipVoxels();
 
 export const BUOYANCY = {
-  CELL_MAX_HP: 100,
-  KICK_DAMAGE: 36,
-  BUMP_DAMAGE: 26,
-  CRATE_SLAM_DAMAGE: 18,
-  REPAIR_AMOUNT: 45,
-  FLOOD_RATE: 0.14,       // seconds to fully flood once breached (~7s)
-  INTERACT_RANGE: 5.4,
-  BASE_DRAFT: 6.0,        // natural equilibrium depth below ship local y=0
-  GRAVITY_WEIGHT: 9.2,    // total dry weight
-  SPRING_K: 3.1,          // hydrostatic lift per meter submerged per cell
-  HEAVE_DAMP: 2.2,
-  ROT_DAMP: 3.2,
-  MAX_ROLL: 0.42,         // ~24 degrees max dramatic tilt!
-  MAX_PITCH: 0.24         // ~14 degrees Titanic bow/stern tilt!
+  VOXEL_MAX_HP: 100,
+  KICK_DAMAGE: 55,        // 2 crisp kicks break a voxel cleanly!
+  BUMP_DAMAGE: 40,
+  CRATE_SLAM_DAMAGE: 35,
+  FLOOD_PER_LEAK: 0.14,   // real steady water intake per OPEN breached hull voxel!
+  REPAIR_RANGE: 4.8,
+  BREAK_RANGE: 4.4,
+  BASE_DRAFT: 6.0,
+  GRAVITY_WEIGHT: 8.6,
+  SPRING_K: 0.24,         // upward force per submerged intact hull voxel
+  HEAVE_DAMP: 2.4,
+  ROT_DAMP: 3.1,
+  MAX_ROLL: 0.44,
+  MAX_PITCH: 0.26
 };
 
-// 3-Act Flood Progression (ocean gently swells + structural stress ramps up!)
+// Keep compatible constant so existing imports don't break
+export const HULL_CELLS = [];
+
 export const FLOOD_ACTS = [
-  { act: 1, startElapsed: 0,  name: '第一幕 · 破坏夺宝', sub: '踢爆船舱(K)或搬铁箱砸船！让它真的倾斜！', targetWaterY: -6.0 },
-  { act: 2, startElapsed: 26, name: '第二幕 · 舱室进水!', sub: '船体浮力骤降！堵漏(E)或踢爆对手脚下！', targetWaterY: -3.2 },
-  { act: 3, startElapsed: 54, name: '第三幕 · 沉没倒计时!', sub: '巨浪+破洞！浮力归零前逃上 3 层屋顶！', targetWaterY: -0.6 }
+  { act: 1, startElapsed: 0, name: '体素浮力航行', sub: '踹爆甲板开洞 / 踹穿船舷漏水！按 E 修补！', targetWaterY: -6.0 }
 ];
 
 export const SCORING = {
@@ -167,7 +208,7 @@ export const SCORING = {
   RIVAL_DROWNED: 30,
   SAVE_BONUS: 6,
   KICK_BONUS: 4,
-  REPAIR_BONUS: 5
+  REPAIR_BONUS: 6
 };
 
 export function getShipHalfWidthAtZ(z) {

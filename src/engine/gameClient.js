@@ -311,6 +311,23 @@ export class GameClient {
     }
   }
 
+  spawnVoxelBreak(x, y, z, kind) {
+    const col = kind === 'hull' ? '#f1f5f9' : '#d49a5d';
+    for (let i = 0; i < 14; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 2.8 + Math.random() * 5.0;
+      this.addParticle(
+        new THREE.Vector3(x + (Math.random() - 0.5) * 1.4, y + 0.3, z + (Math.random() - 0.5) * 1.4),
+        new THREE.Vector3(Math.cos(a) * spd, 4.0 + Math.random() * 5.5, Math.sin(a) * spd),
+        i % 3 === 0 ? '#78350f' : col,
+        0.34 + Math.random() * 0.22,
+        0.95,
+        this.deckObjects
+      );
+    }
+    this.shake(0.36, 0.18);
+  }
+
   addParticle(pos, vel, color, size, life, parent) {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(size, size, size),
@@ -334,19 +351,16 @@ export class GameClient {
     const waterY = st ? (st.waterY ?? SHIP.BASE_WATER_Y) : SHIP.BASE_WATER_Y;
     const actNum = st?.act?.act ?? 1;
 
-    // Dramatic lighting shift from sunny Act 1 -> tense stormy Act 3!
-    const targetSun = actNum === 3 ? 0.92 : (actNum === 2 ? 1.45 : 2.0);
-    const targetHemi = actNum === 3 ? 0.72 : 1.15;
-    const targetFogD = actNum === 3 ? 0.0095 : 0.005;
-    const targetFogCol = actNum === 3 ? '#475569' : (actNum === 2 ? '#93c5fd' : '#c8efff');
-    this.sunLight.intensity += (targetSun - this.sunLight.intensity) * Math.min(1, dt * 2);
-    this.hemiLight.intensity += (targetHemi - this.hemiLight.intensity) * Math.min(1, dt * 2);
-    this.fog.density += (targetFogD - this.fog.density) * Math.min(1, dt * 2);
-    this.fog.color.lerp(new THREE.Color(targetFogCol), Math.min(1, dt * 2));
+    // Constant calm sky; only dim slightly if many hull voxels are breached & leaking!
+    const leakRatio = st ? Math.min(1, (st.leakCount || 0) / 10) : 0;
+    this.sunLight.intensity += ((2.0 - leakRatio * 0.85) - this.sunLight.intensity) * Math.min(1, dt * 2);
+    this.hemiLight.intensity += ((1.15 - leakRatio * 0.35) - this.hemiLight.intensity) * Math.min(1, dt * 2);
+    this.fog.density += ((0.005 + leakRatio * 0.004) - this.fog.density) * Math.min(1, dt * 2);
+    this.fog.color.lerp(new THREE.Color(leakRatio > 0.45 ? '#64748b' : '#c8efff'), Math.min(1, dt * 2));
 
-    this.ocean.update(time, actNum === 3 ? 0.75 : (actNum === 2 ? 0.4 : 0.15), waterY);
+    this.ocean.update(time, leakRatio * 0.65, waterY);
     const localMeshForCutaway = this.localPlayerId ? this.characterMeshes.get(this.localPlayerId) : null;
-    this.ship.update(time, roll, pitch, localMeshForCutaway?.data?.y ?? 0, waterY, shipY, st?.hull || null);
+    this.ship.update(time, roll, pitch, localMeshForCutaway?.data?.y ?? 0, waterY, shipY, st?.destroyedIds || null, st?.damaged || null);
 
     for (const mesh of this.jewelMeshes.values()) {
       mesh.userData.gem.rotation.y = time * 2.5;
