@@ -316,7 +316,7 @@ function handleServerEvent({ type, payload }) {
     );
     if (isImportant) toast(`💦 ${payload.name} 落海了！`, 1600);
   } else if (type === 'hit') client.spawnHitSparks(payload.x, payload.y, payload.z);
-  else if (type === 'voxel_break') client.spawnVoxelBreak(payload.x, payload.y, payload.z, payload.kind);
+  else if (type === 'voxel_break') client.spawnVoxelBreak(payload);
   else if (type === 'dash') client.spawnDashPuff(payload.x, payload.y, payload.z);
   else if (type === 'bump') client.spawnBumpRing(payload.x, payload.y, payload.z);
   else if (type === 'confetti') client.spawnConfettiBurst();

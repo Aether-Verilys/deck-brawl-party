@@ -203,18 +203,27 @@ export function createCruiseShip(scene) {
   const deckEdgeMat = new THREE.LineBasicMaterial({ color: '#5c3a1a', transparent: true, opacity: 0.65 });
   const hullEdgeMat = new THREE.LineBasicMaterial({ color: '#334155', transparent: true, opacity: 0.75 });
   const leakMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.78 });
-  cutawayMats.push(intactDeckMat, intactDeckAltMat, crackedDeckMat);
+  const upperSkyMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.42, transparent: true, opacity: 1.0 });
+  const upperRoofMat = new THREE.MeshStandardMaterial({ color: '#1d3557', roughness: 0.42, transparent: true, opacity: 1.0 });
+  cutawayMats.push(intactDeckMat, intactDeckAltMat, crackedDeckMat, upperSkyMat, upperRoofMat);
 
   for (const v of SHIP_VOXELS) {
     const isHull = v.kind === 'hull';
-    const baseMat = isHull ? intactHullMat : (((v.id % 2) === 0) ? intactDeckMat : intactDeckAltMat);
+    const isUpper = v.kind === 'upper';
+    let baseMat;
+    if (isHull) baseMat = intactHullMat;
+    else if (isUpper) {
+      baseMat = v.color === '#f8fafc' ? upperSkyMat : (v.color === '#1d3557' ? upperRoofMat : (((v.id % 2) === 0) ? intactDeckMat : intactDeckAltMat));
+    } else {
+      baseMat = ((v.id % 2) === 0) ? intactDeckMat : intactDeckAltMat;
+    }
     const geo = new THREE.BoxGeometry(v.sx, v.sy, v.sz);
     const mesh = new THREE.Mesh(geo, baseMat);
-    mesh.position.set(v.x, v.kind === 'deck' ? -v.sy / 2 : v.y, v.z);
-    mesh.castShadow = isHull;
+    mesh.position.set(v.x, isHull ? v.y : (v.y - v.sy / 2), v.z);
+    mesh.castShadow = true;
     mesh.receiveShadow = true;
 
-    // Crisp visible voxel block outline so every breakable block pops!
+    // Crisp visible voxel block outline so every breakable block pops on ALL 3 decks!
     const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), isHull ? hullEdgeMat : deckEdgeMat);
     mesh.add(wire);
 
@@ -294,29 +303,12 @@ export function createCruiseShip(scene) {
   duck.position.set(poolCx + 1.4, 0.2, poolCz - 0.9);
   shipGroup.add(duck);
 
-  // === TIER 2 & TIER 3 ELEVATED DECKS ===
+  // === TIER 2 & TIER 3 SUPPORTS & DECORATIVE RAILS (deck floors are now real breakable voxels!) ===
   for (const pl of SHIP.PLATFORMS) {
     const w = pl.maxX - pl.minX;
     const l = pl.maxZ - pl.minZ;
     const cx = (pl.minX + pl.maxX) / 2;
     const cz = (pl.minZ + pl.maxZ) / 2;
-
-    const topMat = pl.color === '#d49a5d'
-      ? new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72, transparent: true, opacity: 1.0 })
-      : new THREE.MeshStandardMaterial({ color: pl.color, roughness: 0.42, transparent: true, opacity: 1.0 });
-    cutawayMats.push(topMat);
-
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(w, pl.thickness, l), topMat);
-    slab.position.set(cx, pl.y - pl.thickness / 2, cz);
-    slab.castShadow = true;
-    slab.receiveShadow = true;
-    shipGroup.add(slab);
-
-    const trimMat = new THREE.MeshStandardMaterial({ color: pl.trim || '#1d3557', roughness: 0.38, transparent: true, opacity: 1.0 });
-    cutawayMats.push(trimMat);
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.16, l + 0.16), trimMat);
-    trim.position.set(cx, pl.y - pl.thickness - 0.02, cz);
-    shipGroup.add(trim);
 
     if (pl.id === 't2_bow' || pl.id === 't2_stern') {
       const colH = pl.y - pl.thickness;

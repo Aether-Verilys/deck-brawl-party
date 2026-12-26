@@ -311,21 +311,40 @@ export class GameClient {
     }
   }
 
-  spawnVoxelBreak(x, y, z, kind) {
-    const col = kind === 'hull' ? '#f1f5f9' : '#d49a5d';
-    for (let i = 0; i < 14; i++) {
+  spawnVoxelBreak(payload) {
+    const { x, y, z, kind, sx = 2.4, sy = 0.4, sz = 2.4, color = null } = payload || {};
+    const col = color || (kind === 'hull' ? '#f8fafc' : '#d49a5d');
+
+    // 1. Drop the FULL-SIZED actual tumbling 3D voxel block into the ocean!
+    const fallGeo = new THREE.BoxGeometry(sx, sy, sz);
+    const fallMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.7, transparent: true, opacity: 1 });
+    const block = new THREE.Mesh(fallGeo, fallMat);
+    block.position.set(x, kind === 'hull' ? y : (y - sy / 2), z);
+    block.add(new THREE.LineSegments(new THREE.EdgesGeometry(fallGeo), new THREE.LineBasicMaterial({ color: '#1e293b' })));
+    this.deckObjects.add(block);
+    this.particles.push({
+      mesh: block,
+      vel: new THREE.Vector3((Math.random() - 0.5) * 2.2, 2.2, (Math.random() - 0.5) * 2.2),
+      spin: new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 4),
+      life: 1.9,
+      age: 0,
+      parent: this.deckObjects
+    });
+
+    // 2. Burst 10 smaller wood/steel debris cubes around the break!
+    for (let i = 0; i < 10; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 2.8 + Math.random() * 5.0;
+      const spd = 2.6 + Math.random() * 4.5;
       this.addParticle(
-        new THREE.Vector3(x + (Math.random() - 0.5) * 1.4, y + 0.3, z + (Math.random() - 0.5) * 1.4),
-        new THREE.Vector3(Math.cos(a) * spd, 4.0 + Math.random() * 5.5, Math.sin(a) * spd),
+        new THREE.Vector3(x + (Math.random() - 0.5) * 1.2, y + 0.25, z + (Math.random() - 0.5) * 1.2),
+        new THREE.Vector3(Math.cos(a) * spd, 4.2 + Math.random() * 5.0, Math.sin(a) * spd),
         i % 3 === 0 ? '#78350f' : col,
-        0.34 + Math.random() * 0.22,
-        0.95,
+        0.32 + Math.random() * 0.2,
+        1.0,
         this.deckObjects
       );
     }
-    this.shake(0.36, 0.18);
+    this.shake(0.38, 0.2);
   }
 
   addParticle(pos, vel, color, size, life, parent) {
@@ -419,7 +438,9 @@ export class GameClient {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i]; pt.age += dt;
       if (pt.age >= pt.life) { pt.parent.remove(pt.mesh); pt.mesh.geometry.dispose(); pt.mesh.material.dispose(); this.particles.splice(i, 1); continue; }
-      pt.vel.y -= 14 * dt; pt.mesh.position.addScaledVector(pt.vel, dt); pt.mesh.material.opacity = 1 - pt.age / pt.life;
+      pt.vel.y -= 14 * dt; pt.mesh.position.addScaledVector(pt.vel, dt);
+      if (pt.spin) { pt.mesh.rotation.x += pt.spin.x * dt; pt.mesh.rotation.y += pt.spin.y * dt; pt.mesh.rotation.z += pt.spin.z * dt; }
+      pt.mesh.material.opacity = 1 - pt.age / pt.life;
     }
 
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {

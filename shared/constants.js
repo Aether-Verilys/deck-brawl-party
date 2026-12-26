@@ -173,6 +173,33 @@ export function buildShipVoxels() {
     voxels.push({ id: id++, kind: 'hull', side: 0, x: Number(x.toFixed(2)), y: wallY, z: 23.2, sx: 2.95, sy: wallH, sz: 0.85 });
   }
 
+  // 3. Tier 2 & Tier 3 UPPER DECKS — real breakable voxel blocks too!
+  for (const pl of SHIP.PLATFORMS) {
+    const stepX = pl.id === 't3_skybridge' ? 2.4 : 3.2;
+    const stepZ = pl.id === 't3_skybridge' ? 3.2 : 3.0;
+    const cols = Math.max(1, Math.round((pl.maxX - pl.minX) / stepX));
+    const rows = Math.max(1, Math.round((pl.maxZ - pl.minZ) / stepZ));
+    const cellW = (pl.maxX - pl.minX) / cols;
+    const cellL = (pl.maxZ - pl.minZ) / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        voxels.push({
+          id: id++,
+          kind: 'upper',
+          platformId: pl.id,
+          color: pl.color,
+          trim: pl.trim,
+          x: Number((pl.minX + (c + 0.5) * cellW).toFixed(2)),
+          y: pl.y,
+          z: Number((pl.minZ + (r + 0.5) * cellL).toFixed(2)),
+          sx: Number((cellW - 0.1).toFixed(2)),
+          sy: pl.thickness,
+          sz: Number((cellL - 0.1).toFixed(2))
+        });
+      }
+    }
+  }
+
   return voxels;
 }
 

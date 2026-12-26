@@ -295,19 +295,10 @@ export class GameRoom {
     }
 
     // Tier 1 Main Deck — ONLY SOLID where an intact deck voxel exists!
-    const half = VOXEL_SIZE * 0.54;
     for (const v of this.voxels.values()) {
-      if (v.destroyed || v.kind !== 'deck') continue;
-      if (Math.abs(x - v.x) <= half && Math.abs(z - v.z) <= half) {
-        heights.push(0);
-        break;
-      }
-    }
-
-    // Tier 2 & Tier 3 Platforms
-    for (const pl of SHIP.PLATFORMS) {
-      if (x >= pl.minX - 0.22 && x <= pl.maxX + 0.22 && z >= pl.minZ - 0.22 && z <= pl.maxZ + 0.22) {
-        heights.push(pl.y);
+      if (v.destroyed || (v.kind !== 'deck' && v.kind !== 'upper')) continue;
+      if (Math.abs(x - v.x) <= v.sx * 0.56 && Math.abs(z - v.z) <= v.sz * 0.56) {
+        heights.push(v.y);
       }
     }
 
@@ -328,14 +319,18 @@ export class GameRoom {
     return best;
   }
 
-  // Damage the nearest intact VOXEL (deck block OR outer waterline hull wall!)
+  // Damage the nearest intact VOXEL right on YOUR deck level (never hits hidden floor underneath!)
   damageNearestVoxel(x, y, z, amount, attackerName = '') {
     let best = null;
-    let bestD = BUOYANCY.BREAK_RANGE;
+    let bestScore = Infinity;
     for (const v of this.voxels.values()) {
       if (v.destroyed) continue;
-      const d = Math.hypot(x - v.x, z - v.z) + Math.abs(y - v.y) * 0.45;
-      if (d < bestD) { bestD = d; best = v; }
+      const dy = Math.abs(y - v.y);
+      if (dy > 2.6) continue; // Only break blocks you can actually reach on this level!
+      const d = Math.hypot(x - v.x, z - v.z);
+      if (d > BUOYANCY.BREAK_RANGE) continue;
+      const score = d + dy * 1.4;
+      if (score < bestScore) { bestScore = score; best = v; }
     }
     if (!best) return null;
 
@@ -344,14 +339,18 @@ export class GameRoom {
 
     if (best.hp <= 0) {
       best.destroyed = true;
-      this.onEvent(this.code, 'voxel_break', { id: best.id, x: best.x, y: best.y, z: best.z, kind: best.kind });
+      this.onEvent(this.code, 'voxel_break', {
+        id: best.id, x: best.x, y: best.y, z: best.z,
+        sx: best.sx, sy: best.sy, sz: best.sz,
+        kind: best.kind, color: best.color || null
+      });
       if (best.kind === 'hull') {
         this.onEvent(this.code, 'splash', { x: best.x, z: best.z, y: this.waterY + 0.5 });
         this.onEvent(this.code, 'sfx', { name: 'splash' });
         this.emitToast(`💦 船舷体素被踹穿漏水！${attackerName ? attackerName + '干的' : ''}`, `leak_${best.id}`, 1800);
       } else {
         this.onEvent(this.code, 'sfx', { name: 'hit' });
-        this.emitToast(`💥 甲板破洞！脚下小心！`, `deck_${best.id}`, 1800);
+        this.emitToast(`💥 ${best.kind === 'upper' ? '上层' : '甲板'}方块掉落！`, `deck_${best.id}`, 1800);
       }
     } else {
       this.onEvent(this.code, 'sfx', { name: 'boing' });
