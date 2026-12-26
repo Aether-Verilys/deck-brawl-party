@@ -86,39 +86,43 @@ kbd { background: #e2e8f0; color: #0f172a; padding: 2px 5px; border-radius: 5px;
 .hud-layer { flex-direction: column; justify-content: space-between; align-items: stretch; padding: 14px 66px 14px 14px; }
 .hud-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 
-.secret-panel { width: 210px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 700; }
+/* Compact top-left secret card (keeps ship center 100% open!) */
+.secret-panel { width: 172px; padding: 7px 10px; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; font-weight: 700; }
 .secret-line.ally { color: #86efac; }
 .secret-line.rival { color: #fca5a5; }
 .secret-line.jewel { color: #fde68a; }
 
-.center-pills { display: flex; flex-direction: column; align-items: center; gap: 7px; }
-.timer-row { display: flex; align-items: center; gap: 7px; }
-.hud-pill { padding: 7px 12px; font-size: 13px; font-weight: 800; }
-.hud-timer { padding: 6px 16px; font-size: 24px; font-weight: 900; color: var(--sun); }
+.center-pills { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.timer-row { display: flex; align-items: center; gap: 6px; }
+.hud-pill { padding: 5px 10px; font-size: 12px; font-weight: 800; }
+.hud-timer { padding: 4px 12px; font-size: 20px; font-weight: 900; color: var(--sun); }
 
 /* Live Ship Balance Tilt Meter */
-.tilt-meter { display: flex; align-items: center; gap: 8px; padding: 5px 12px; font-size: 11px; font-weight: 800; }
-.tilt-track { position: relative; width: 170px; height: 10px; border-radius: 99px; background: linear-gradient(90deg, #ef4444 0%, #fbbf24 22%, #10b981 50%, #fbbf24 78%, #ef4444 100%); }
+.tilt-meter { display: flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 10.5px; font-weight: 800; }
+.tilt-track { position: relative; width: 140px; height: 8px; border-radius: 99px; background: linear-gradient(90deg, #ef4444 0%, #fbbf24 22%, #10b981 50%, #fbbf24 78%, #ef4444 100%); }
 .tilt-center { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: #fff; transform: translateX(-50%); }
-.tilt-needle { position: absolute; left: 50%; top: -4px; width: 10px; height: 18px; border-radius: 4px; background: #fff; border: 2px solid #0f172a; transform: translateX(-50%); transition: left 0.08s linear; }
+.tilt-needle { position: absolute; left: 50%; top: -4px; width: 8px; height: 16px; border-radius: 3px; background: #fff; border: 2px solid #0f172a; transform: translateX(-50%); transition: left 0.08s linear; }
 
-.hud-scores { padding: 7px 11px; display: flex; gap: 8px; flex-wrap: wrap; max-width: 280px; justify-content: flex-end; font-size: 12px; font-weight: 700; }
-.hud-score-item { display: flex; align-items: center; gap: 4px; }
+.hud-scores { padding: 5px 9px; display: flex; gap: 6px; flex-wrap: wrap; max-width: 240px; justify-content: flex-end; font-size: 11.5px; font-weight: 700; }
+.hud-score-item { display: flex; align-items: center; gap: 3px; }
 .hud-score-item.swimming { color: #7dd3fc; }
 .hud-score-item.drowned { opacity: 0.35; text-decoration: line-through; }
 
+/* Dock swim alert & save/kick prompt cleanly ABOVE bottom bar (zero center obstruction!) */
 .swim-alert {
-  align-self: center; background: rgba(2, 132, 199, 0.92); color: #fff; padding: 10px 22px;
-  border-radius: 16px; font-size: 15px; font-weight: 900; text-align: center;
-  border: 2px solid #bae6fd; box-shadow: 0 10px 28px rgba(2,132,199,0.5);
+  position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%); z-index: 25;
+  background: rgba(2, 132, 199, 0.92); color: #fff; padding: 7px 16px;
+  border-radius: 14px; font-size: 13px; font-weight: 800; text-align: center;
+  border: 1.5px solid #bae6fd; box-shadow: 0 6px 20px rgba(2,132,199,0.45);
 }
-.oxygen-track { margin-top: 6px; width: 280px; height: 10px; background: rgba(15,23,42,0.4); border-radius: 99px; overflow: hidden; }
+.oxygen-track { margin-top: 5px; width: 240px; height: 7px; background: rgba(15,23,42,0.4); border-radius: 99px; overflow: hidden; }
 .oxygen-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ef4444, #38bdf8); transition: width 0.08s linear; }
 
 .context-prompt {
-  align-self: center; background: rgba(15,23,42,0.88); color: #fde68a;
-  padding: 9px 20px; border-radius: 999px; font-size: 14.5px; font-weight: 900;
-  border: 2px solid #ffd166;
+  position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%); z-index: 25;
+  background: rgba(15,23,42,0.86); color: #fde68a;
+  padding: 6px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 800;
+  border: 1.5px solid #ffd166; white-space: nowrap;
 }
 
 .hud-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
@@ -155,6 +159,7 @@ kbd { background: #e2e8f0; color: #0f172a; padding: 2px 5px; border-radius: 5px;
 .score-row { display: grid; grid-template-columns: 1.2fr 1.1fr 1.1fr 0.8fr 0.7fr; gap: 8px; align-items: center; background: #fff; padding: 9px 12px; border-radius: 11px; font-size: 12px; font-weight: 700; }
 .score-pts { text-align: right; font-size: 15px; font-weight: 900; color: #0284c7; }
 
-#toast-container { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-.toast { background: rgba(15,23,42,0.88); color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; }
+/* Single non-spammy ephemeral ticker right beneath the top bar */
+#toast-container { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 60; pointer-events: none; }
+.toast { background: rgba(15,23,42,0.8); color: #fff; padding: 5px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .hidden { display: none !important; }

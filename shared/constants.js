@@ -105,18 +105,22 @@ export const INITIAL_BALLAST = [
   { x: 1.8,  y: -3.4, z: 15.0, mass: 3.5 }
 ];
 
-export const ANIMALS = [
-  { id: 'cat', name: '小猫咪', icon: '🐱' },
-  { id: 'shiba', name: '小柴犬', icon: '🐶' },
-  { id: 'panda', name: '大熊猫', icon: '🐼' },
-  { id: 'rabbit', name: '长耳兔', icon: '🐰' },
-  { id: 'fox', name: '小狐狸', icon: '🦊' },
-  { id: 'bear', name: '小棕熊', icon: '🐻' },
-  { id: 'frog', name: '小青蛙', icon: '🐸' },
-  { id: 'penguin', name: '小企鹅', icon: '🐧' }
+// 8 classic Lifeboat (骇浪求生) Crew Professions with 3D animal avatars & subtle perks!
+export const PROFESSIONS = [
+  { id: 'captain',   name: '船长',   icon: '👑', avatar: 'shiba',   perk: '稳舵：体重倾斜-15%' },
+  { id: 'firstmate', name: '大副',   icon: '⚓', avatar: 'fox',     perk: '强壮：推人力度+15%' },
+  { id: 'noble',     name: '贵族',   icon: '💎', avatar: 'cat',     perk: '鉴宝：珠宝分+25%' },
+  { id: 'cook',      name: '厨师',   icon: '🍳', avatar: 'bear',    perk: '耐力：海里氧气+2s' },
+  { id: 'doctor',    name: '船医',   icon: '🩺', avatar: 'rabbit',  perk: '仁心：扶人额外+3分' },
+  { id: 'mechanic',  name: '轮机长', icon: '🔧', avatar: 'panda',   perk: '灵巧：扶/爬距离+18%' },
+  { id: 'kid',       name: '熊孩子', icon: '🧸', avatar: 'frog',    perk: '灵活：移动速度+8%' },
+  { id: 'steward',   name: '服务生', icon: '🧳', avatar: 'penguin', perk: '泳将：游泳速度+22%' }
 ];
 
-export const ANIMAL_IDS = ANIMALS.map(a => a.id);
+export const PROFESSION_IDS = PROFESSIONS.map(p => p.id);
+// Keep aliases for backwards-compatibility where needed
+export const ANIMALS = PROFESSIONS;
+export const ANIMAL_IDS = PROFESSION_IDS;
 export const HAT_STYLES = ['sailor', 'captain', 'bucket', 'visor', 'pirate', 'crown_hat'];
 
 // 3-Act Flood Progression!

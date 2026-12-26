@@ -139,7 +139,12 @@ export function createCharacterMesh(playerData, isLocal = false, isEnemyMate = f
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  const animal = playerData.animal || 'cat';
+  // Map Lifeboat profession ID to its 3D animal avatar model
+  const avatarMap = {
+    captain: 'shiba', firstmate: 'fox', noble: 'cat', cook: 'bear',
+    doctor: 'rabbit', mechanic: 'panda', kid: 'frog', steward: 'penguin'
+  };
+  const animal = avatarMap[playerData.animal] || playerData.animal || 'cat';
   const pal = ANIMAL_PALETTES[animal] || ANIMAL_PALETTES.cat;
 
   const mainMat = new THREE.MeshStandardMaterial({ color: pal.main, roughness: 0.55 });

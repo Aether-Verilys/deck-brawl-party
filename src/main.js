@@ -54,12 +54,17 @@ $('input-name').value = savedName;
 const roomFromUrl = new URLSearchParams(window.location.search).get('room');
 if (roomFromUrl) $('input-code').value = roomFromUrl.toUpperCase().slice(0, 4);
 
-function toast(msg, ms = 2500) {
+let toastTimer = null;
+function toast(msg, ms = 1800) {
+  const box = $('toast-container');
+  // Replace existing toast so messages NEVER stack or spam the screen!
+  box.innerHTML = '';
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = msg;
-  $('toast-container').appendChild(el);
-  setTimeout(() => el.remove(), ms);
+  box.appendChild(el);
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.remove(); toastTimer = null; }, ms);
 }
 
 function showScreen(name) {
@@ -71,10 +76,19 @@ function renderPickers() {
   ANIMALS.forEach((a) => {
     const chip = document.createElement('button');
     chip.className = 'animal-chip' + (a.id === selectedAnimal ? ' selected' : '');
+    chip.title = a.perk || '';
     chip.textContent = `${a.icon} ${a.name}`;
-    chip.onclick = () => { selectedAnimal = a.id; localStorage.setItem('dsm_animal', a.id); sound.play('click'); renderPickers(); };
+    chip.onclick = () => {
+      selectedAnimal = a.id;
+      localStorage.setItem('dsm_animal', a.id);
+      sound.play('click');
+      renderPickers();
+    };
     ap.appendChild(chip);
   });
+  const activeProf = ANIMALS.find(a => a.id === selectedAnimal) || ANIMALS[0];
+  const perkEl = $('prof-perk-preview');
+  if (perkEl && activeProf?.perk) perkEl.textContent = `· ${activeProf.perk}`;
 
   const cp = $('color-picker'); cp.innerHTML = '';
   PLAYER_COLORS.forEach((col) => {
@@ -154,8 +168,14 @@ $('btn-leave').onclick = leaveRoom;
 $('hud-leave-btn').onclick = leaveRoom;
 $('btn-bot-minus').onclick = () => { if (latestState?.hostId === myId) getTransport().emit('update_settings', { botTargetCount: Math.max(3, latestState.botTargetCount - 1) }); };
 $('btn-bot-plus').onclick = () => { if (latestState?.hostId === myId) getTransport().emit('update_settings', { botTargetCount: Math.min(8, latestState.botTargetCount + 1) }); };
-$('btn-start').onclick = () => { sound.ensure(); getTransport().emit('start_game'); };
-$('btn-play-again').onclick = () => { $('overlay-gameover').classList.add('hidden'); getTransport().emit('start_game'); };
+let revealDismissed = false;
+$('overlay-secret').onclick = () => {
+  revealDismissed = true;
+  $('overlay-secret').classList.add('hidden');
+};
+
+$('btn-start').onclick = () => { revealDismissed = false; sound.ensure(); getTransport().emit('start_game'); };
+$('btn-play-again').onclick = () => { revealDismissed = false; $('overlay-gameover').classList.add('hidden'); getTransport().emit('start_game'); };
 $('btn-back-lobby').onclick = () => { $('overlay-gameover').classList.add('hidden'); getTransport().emit('return_lobby'); };
 $('skill-interact').onclick = () => getTransport().emit('action_interact');
 $('skill-kick').onclick = () => getTransport().emit('action_kick');
@@ -248,13 +268,14 @@ function handleState(state) {
     return `<span class="hud-score-item ${cls}">${aMeta ? aMeta.icon : '🐾'} ${p.name}${p.life === 'swimming' ? '🆘' : ''}</span>`;
   }).join('');
 
-  // Secret reveal
-  if (state.state === 'secret_reveal' && me) {
+  // Secret reveal (click anywhere to dismiss early!)
+  if (state.state === 'secret_reveal' && me && !revealDismissed) {
     $('overlay-secret').classList.remove('hidden');
     $('rev-ally-name').textContent = me.ally ? me.ally.name : '---';
     $('rev-rival-name').textContent = me.rival ? me.rival.name : '---';
   } else {
     $('overlay-secret').classList.add('hidden');
+    if (state.state !== 'secret_reveal') revealDismissed = false;
   }
 
   // Skill CDs
@@ -292,10 +313,17 @@ function handleState(state) {
 
 function handleServerEvent({ type, payload }) {
   if (type === 'sfx') sound.play(payload.name);
-  else if (type === 'toast') toast(payload.text, 2600);
+  else if (type === 'toast') toast(payload.text, 1750);
   else if (type === 'splash') {
     client.spawnSplash(payload.x, payload.z, payload.y);
-    if (payload.name) toast(`💦 ${payload.name} 落海挣扎中！快去绿色上船口！`, 2200);
+    // Only show splash alert for YOU, your secret Ally, or your secret Rival (zero spam!)
+    const me = latestState?.me;
+    const isImportant = payload.name && (
+      payload.name === latestState?.players?.find(p => p.id === myId)?.name ||
+      payload.name === me?.ally?.name ||
+      payload.name === me?.rival?.name
+    );
+    if (isImportant) toast(`💦 ${payload.name} 落海了！`, 1600);
   } else if (type === 'hit') client.spawnHitSparks(payload.x, payload.y, payload.z);
   else if (type === 'dash') client.spawnDashPuff(payload.x, payload.y, payload.z);
   else if (type === 'bump') client.spawnBumpRing(payload.x, payload.y, payload.z);
