@@ -2,219 +2,164 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>别扶我！Don't Save Me — 3D 邮轮博弈派对</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《暗潮号》SS Blacktide — WebGL 3D Demo</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
-  <canvas id="game-canvas"></canvas>
+  <div id="canvas-container"></div>
 
-  <button id="mute-btn" class="icon-btn" title="音效开关">🔊</button>
-  <div id="toast-container"></div>
+  <!-- First-Person Crosshair -->
+  <div id="crosshair" class="crosshair hidden"></div>
 
-  <!-- === HOME SCREEN === -->
-  <section id="screen-home" class="screen active">
-    <div class="hero-card glass">
-      <div class="badge">🏆 Game Jam 冲奖概念 · 3D 四层沉船博弈</div>
-      <h1 class="title">别扶我！</h1>
-      <p class="subtitle">Don't Save Me — 逐层沉没 · 真实重心倾船 · 救或踹心理战</p>
-
-      <div class="three-hooks">
-        <span>🧱 <b>体素可破坏</b><br/>踹爆甲板开真洞、破船舷漏水</span>
-        <span>⚖️ <b>真实浮力物理</b><br/>不定时沉船，破哪边沉哪边！</span>
-        <span>🆘 <b>救/踹博弈</b><br/>落海爬梯，暴露暗牌</span>
-      </div>
-
-      <div class="picker-block">
-        <div class="picker-label" style="text-align:center;margin-bottom:6px;">🎲 开局随机分配《骇浪求生》船员职业（8人各不相同）</div>
-        <div id="prof-roster-preview" class="animal-grid"></div>
-      </div>
-
-      <div class="btn-group">
-        <button id="btn-quick" class="btn btn-primary btn-lg">⚡ 快速上船</button>
-        <button id="btn-create" class="btn btn-accent btn-lg">🏠 创建房间</button>
-      </div>
-
-      <div class="join-row">
-        <input id="input-code" type="text" maxlength="4" placeholder="房间号" />
-        <button id="btn-join" class="btn btn-secondary">加入房间</button>
-      </div>
-
-      <div class="controls-mini">
-        <span><kbd>WASD</kbd> 移动/游泳</span>
-        <span><kbd>拖拽</kbd> 视角</span>
-        <span><kbd>Space</kbd> 跳/爬梯</span>
-        <span><kbd>Shift</kbd> 冲刺推人/推箱</span>
-        <span><kbd>E</kbd> 扶人/上船口</span>
-        <span><kbd>K</kbd>/<kbd>F</kbd> 踹下去</span>
-      </div>
-    </div>
-  </section>
-
-  <!-- === LOBBY === -->
-  <section id="screen-lobby" class="screen">
-    <div class="lobby-card glass">
-      <div class="lobby-header">
-        <div>
-          <span class="badge">四层沉船候船厅</span>
-          <h2 class="room-code-wrap">房间号：<span id="lobby-code" class="room-code">----</span></h2>
-        </div>
-        <div class="lobby-header-actions">
-          <button id="btn-copy-link" class="btn btn-secondary btn-sm">🔗 复制邀请链接</button>
-          <button id="btn-leave" class="btn btn-ghost btn-sm">退出</button>
-        </div>
-      </div>
-
-      <div class="lobby-grid">
-        <div class="lobby-section">
-          <h3>登船船员 <span id="player-count">0/8</span></h3>
-          <div id="lobby-players" class="player-list"></div>
-        </div>
-
-        <div class="lobby-section">
-          <h3>三条极简规则</h3>
-          <div class="rule-card">
-            <div>1️⃣ <b>体素可破坏</b>：船<b>不会定时沉没</b>！但用 <b>K 踹 / F 震荡 / 铁箱砸</b> 能把甲板踹出真洞、把船舷踹穿漏水！</div>
-            <div>2️⃣ <b>真实浮力</b>：哪一侧船舷体素被毁得越多，那一侧就会失去浮力、真实进水倾斜！</div>
-            <div>3️⃣ <b>别扶我！</b>：掉海不会秒死，可在 <b>8.5秒</b> 内游向<b>绿色上船口</b>自救；别人可按 <b>E 扶起</b> 或 <b>K 踹飞</b>，瞬间暴露秘密好友/仇敌！</div>
-          </div>
-
-          <div class="setting-row">
-            <label>总人数（含 AI 船员）</label>
-            <div class="stepper">
-              <button id="btn-bot-minus" class="btn-step">−</button>
-              <span id="bot-count-val">6</span>
-              <button id="btn-bot-plus" class="btn-step">+</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="lobby-footer">
-        <div id="host-wait-msg" class="wait-msg">等待房主发牌启航...</div>
-        <button id="btn-start" class="btn btn-primary btn-lg">🚢 暗发好友/仇敌，开沉！</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- === IN-GAME HUD === -->
-  <section id="screen-hud" class="screen hud-layer">
+  <!-- Minimal In-Game HUD -->
+  <div id="hud" class="hud hidden">
+    <!-- Top Bar: Voyage Progress A -> B -->
     <div class="hud-top">
-      <!-- Crisp 3-Line Secret Card Panel -->
-      <div class="secret-panel glass-dark">
-        <div class="secret-line ally">❤️ 好友：<b id="mini-ally">---</b></div>
-        <div class="secret-line rival">🗡️ 仇敌：<b id="mini-rival">---</b></div>
-        <div class="secret-line jewel">💎 珠宝：<b id="mini-jewels">0 (+0分)</b></div>
+      <div class="hud-group">
+        <div class="pill" id="phasePill">☀️ 白天</div>
+        <div class="pill pill-zone" id="zonePill">平静浅海</div>
       </div>
 
-      <!-- Center: Flood Act + Rescue Timer + LIVE Tilt Balance Meter! -->
-      <div class="center-pills">
-        <div class="timer-row">
-          <div id="hud-act-pill" class="hud-pill glass-dark">🧱 漏水 0 处</div>
-          <div id="hud-deck-pill" class="hud-pill glass-dark">📍 1层主甲板</div>
-          <div id="hud-timer" class="hud-timer glass-dark">88</div>
+      <div class="route-bar">
+        <span class="port-label">A 港</span>
+        <div class="route-track">
+          <div class="route-zone z1"></div>
+          <div class="route-zone z2"></div>
+          <div class="route-zone z3"></div>
+          <div class="route-zone z4"></div>
+          <div class="route-fill" id="routeFill"></div>
+          <div class="route-ship" id="routeShip">⛵</div>
         </div>
-        <div class="tilt-meter glass-dark">
-          <span>浮力 <b id="buoyancy-pct" style="color:#34d399">100%</b></span>
-          <div class="tilt-track">
-            <div class="tilt-center"></div>
-            <div id="tilt-needle" class="tilt-needle"></div>
-          </div>
-        </div>
+        <span class="port-label">B 港</span>
       </div>
 
-      <!-- Alive / Swimming / Drowned Roster -->
-      <div id="hud-scores" class="hud-scores glass-dark"></div>
+      <div class="hud-group">
+        <button class="icon-btn" id="btnToggleTime" title="切换昼夜 (T)">昼/夜</button>
+        <button class="icon-btn" id="btnCamera" title="切换视角 (V)">第一人称</button>
+        <button class="icon-btn" id="btnPause" title="暂停游戏 (Esc)">暂停</button>
+        <button class="icon-btn icon-square" id="btnMute" title="静音开关" aria-label="静音开关">
+          <svg id="muteIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+            <path d="M19 5a10 10 0 0 1 0 14"/>
+          </svg>
+        </button>
+      </div>
     </div>
 
-    <!-- Swimming / Oxygen Panic Alert -->
-    <div id="swim-alert" class="swim-alert hidden">
-      <div id="swim-text">🫧 溺水倒计时 8.5s！快游向绿色「上船口」按 E 爬梯！</div>
-      <div class="oxygen-track"><div id="oxygen-fill" class="oxygen-fill"></div></div>
+    <!-- Left Status Panel -->
+    <div class="hud-left">
+      <div class="stat-chip">
+        <span class="stat-k">船体</span>
+        <div class="mini-bar"><div class="mini-fill hull" id="hullBar"></div></div>
+        <span class="stat-v" id="hullVal">100%</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-k">燃料</span>
+        <div class="mini-bar"><div class="mini-fill fuel" id="fuelBar"></div></div>
+        <span class="stat-v" id="fuelVal">72%</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-k">大金箱</span>
+        <span class="stat-v gold" id="treasureVal">💎 1</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-k">救生圈</span>
+        <span class="stat-v" id="buoyVal">🛟 2</span>
+      </div>
+      <div class="stat-chip alert hidden" id="leakChip">
+        <span class="stat-v">⚠️ 船舱漏水中！拿木板去修</span>
+      </div>
+      <div class="stat-chip alert hidden" id="monsterAlertChip">
+        <span class="stat-v">👹 怪物已惊动！</span>
+      </div>
     </div>
 
-    <!-- Save / Kick Context Prompt -->
-    <div id="context-prompt" class="context-prompt hidden">
-      <span id="context-text"></span>
-    </div>
+    <!-- Toast Feed -->
+    <div class="toast-feed" id="toastFeed"></div>
 
+    <!-- Bottom Bar: Held Item + Context Prompt + Key Hints -->
     <div class="hud-bottom">
-      <div class="hud-bottom-left">
-        <div class="emote-bar glass-dark">
-          <button class="emote-btn" data-emote="1">👋</button>
-          <button class="emote-btn" data-emote="2">😇</button>
-          <button class="emote-btn" data-emote="3">😈</button>
-          <button class="emote-btn" data-emote="4">🆘</button>
-        </div>
-        <button id="hud-leave-btn" class="btn btn-ghost btn-sm">退出</button>
+      <div class="held-box" id="heldBox">
+        <span class="held-label">手中</span>
+        <span class="held-val" id="heldVal">空手</span>
       </div>
 
-      <div class="skill-bar">
-        <button class="skill-pill glass-dark" id="skill-interact">
-          <span class="skill-key">E</span>
-          <span class="skill-name" id="interact-label">扶人/堵漏</span>
-        </button>
-        <button class="skill-pill glass-dark" id="skill-kick">
-          <div class="skill-cd" id="skill-kick-cd"></div>
-          <span class="skill-key">K</span>
-          <span class="skill-name">🦶 踹一脚</span>
-        </button>
-        <div class="skill-pill glass-dark" id="skill-dash">
-          <div class="skill-cd" id="skill-dash-cd"></div>
-          <span class="skill-key">Shift</span>
-          <span class="skill-name">冲刺推人/箱</span>
-        </div>
-        <div class="skill-pill glass-dark" id="skill-bump">
-          <div class="skill-cd" id="skill-bump-cd"></div>
-          <span class="skill-key">F</span>
-          <span class="skill-name">震荡波</span>
-        </div>
-        <div class="skill-pill glass-dark">
-          <span class="skill-key">Space</span>
-          <span class="skill-name">跳/爬梯</span>
-        </div>
-      </div>
-    </div>
-  </section>
+      <div class="prompt-pill hidden" id="promptPill"></div>
 
-  <!-- === RANDOM PROFESSION + 3D CHARACTER + SECRET CARD REVEAL === -->
-  <div id="overlay-secret" class="overlay hidden">
-    <div class="overlay-card glass reveal-layout-card">
-      <div class="badge">🎲 随机职业分配完成 · 点击任意处立刻开局！</div>
-      <div class="reveal-hero-grid">
-        <div class="reveal-turntable">
-          <canvas id="reveal-3d-canvas" width="190" height="210"></canvas>
-        </div>
-        <div class="reveal-info">
-          <div class="rb-label" style="color:#0369a1">本局你的船员职业</div>
-          <h2 id="rev-prof-name" class="winner-name">👑 船长</h2>
-          <div id="rev-prof-perk" class="perk-pill">稳舵：体重倾斜-15%</div>
-          <div class="reveal-cards-row" style="margin:12px 0 0">
-            <div class="reveal-box ally-box">
-              <div class="rb-label">❤️ 秘密好友 (+30分)</div>
-              <div id="rev-ally-name" class="rb-name">---</div>
-              <div class="rb-sub">保住 TA 别溺亡</div>
-            </div>
-            <div class="reveal-box rival-box">
-              <div class="rb-label">🗡️ 秘密仇敌 (+30分)</div>
-              <div id="rev-rival-name" class="rb-name">---</div>
-              <div class="rb-sub">踹下海别让 TA 上船</div>
-            </div>
-          </div>
-        </div>
+      <div class="key-strip">
+        <span><kbd>WASD</kbd> 移动</span>
+        <span><kbd>Space</kbd> 跳跃/跳窗/跳海</span>
+        <span><kbd>鼠标/方向键</kbd> 转视角</span>
+        <span><kbd>E</kbd> 拾取/交互/爬船</span>
+        <span><kbd>G</kbd> 扔出</span>
+        <span><kbd>F</kbd> 锁门/掌舵</span>
+        <span><kbd>K</kbd> 踢人</span>
+        <span><kbd>Shift</kbd> 跑</span>
+        <span><kbd>T</kbd> 昼夜</span>
+        <span><kbd>V</kbd> 视角</span>
       </div>
     </div>
   </div>
 
-  <!-- === GAME OVER / SCORING === -->
-  <div id="overlay-gameover" class="overlay hidden">
-    <div class="overlay-card glass score-card">
-      <div class="badge">🚢 救援抵达 · 暗牌揭晓</div>
-      <h2 id="gameover-title" class="winner-name">---</h2>
-      <div id="gameover-list" class="score-table"></div>
-      <div class="btn-group">
-        <button id="btn-play-again" class="btn btn-primary btn-lg">🔄 再来一局</button>
-        <button id="btn-back-lobby" class="btn btn-secondary btn-lg">返回候船厅</button>
+  <!-- Title / Start Overlay -->
+  <div id="startOverlay" class="overlay">
+    <div class="modal">
+      <div class="badge">WebGL + Three.js · 核心版 Demo</div>
+      <h1>《暗潮号》<span>SS Blacktide</span></h1>
+      <p class="subtitle">
+        保住这艘紧凑的小双层船，穿过暗礁、浮货带与迷雾急流，从 <strong>A 港</strong> 开到 <strong>B 港</strong>，并尽量多带<strong>大金箱</strong>上岸。
+        <strong>白天</strong>下舱翻仓库搬煤，<strong>黑夜</strong>关灯锁门躲避循声而来的怪物。
+      </p>
+
+      <div class="mini-legend">
+        <div><strong>🚢 上层甲板</strong>船舵避礁 · 烟囱看烟 · 可锁正门 · 救生圈架 · 打捞钩</div>
+        <div><strong>🧰 下层通间</strong>怪物仓库（杂物+大金箱） · 锅炉 · 灯闸 · 前后双跳水口</div>
+        <div><strong>📦 6 种实体道具</strong>大金箱 · 煤块 · 修船木板 · 油灯 · 空铁桶 · 救生圈</div>
+      </div>
+
+      <div class="start-actions">
+        <button id="btnStart" class="btn-primary">启航（A 港 → B 港）</button>
+        <label class="toggle-ai">
+          <input type="checkbox" id="chkAI" checked />
+          带上 2 名 AI 船员（可协助 / 可踢下水 / 可丢救生圈）
+        </label>
+      </div>
+      <div class="controls-note">
+        操作：<kbd>WASD</kbd> 移动/走楼梯 · <kbd>Space</kbd> 跳跃/翻逃生窗 · <kbd>鼠标点击/拖动 或 ←/→</kbd> 转视角 · <kbd>E</kbd> 拾取/交互/翻窗 · <kbd>G</kbd> 扔出道具 · <kbd>F</kbd> 锁门/掌舵 · <kbd>K</kbd> 踢人 · <kbd>Shift</kbd> 奔跑 · <kbd>T</kbd> 昼夜 · <kbd>V</kbd> 视角
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Overlay (Esc) -->
+  <div id="pauseOverlay" class="overlay hidden">
+    <div class="modal" style="max-width:440px; text-align:center;">
+      <div class="badge">游戏已暂停</div>
+      <h1 style="font-size:30px; margin-bottom:8px;">稍作休整</h1>
+      <p class="subtitle" style="margin-bottom:20px;">
+        怪物默认守在船尾仓库，趁它背身或扔空铁桶引开它再去摸大金箱。
+      </p>
+      <div class="start-actions" style="justify-content:center;">
+        <button id="btnResume" class="btn-primary">继续航行（Esc）</button>
+        <button id="btnPauseRestart" class="btn-primary" style="background:#526471;">重新开始</button>
+      </div>
+      <div class="controls-note">
+        <kbd>WASD</kbd> 移动 · <kbd>Space</kbd> 跳跃/跳窗/跳海 · <kbd>E</kbd> 交互/拾取 · <kbd>G</kbd> 扔出 · <kbd>F</kbd> 锁门/掌舵 · <kbd>K</kbd> 踢人 · <kbd>Esc</kbd> 暂停
+      </div>
+    </div>
+  </div>
+
+  <!-- End of Voyage Overlay -->
+  <div id="endOverlay" class="overlay hidden">
+    <div class="modal">
+      <div class="badge" id="endBadge">航程结算</div>
+      <h1 id="endTitle">抵达 B 港！</h1>
+      <p class="subtitle" id="endSummary"></p>
+      <div class="end-stats" id="endStats"></div>
+      <div class="tag-row" id="endTags"></div>
+      <div class="start-actions">
+        <button id="btnRestart" class="btn-primary">再开一局</button>
       </div>
     </div>
   </div>

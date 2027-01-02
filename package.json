@@ -1,21 +1,17 @@
 {
-  "name": "deck-brawl-party",
-  "version": "1.0.0",
+  "name": "ss-blacktide-demo",
   "private": true,
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node server/index.js",
-    "dev:client": "vite",
+    "dev": "vite --port 5173 --host",
     "build": "vite build",
-    "start": "NODE_ENV=production node server/index.js"
+    "preview": "vite preview --port 4173 --host"
   },
   "dependencies": {
-    "express": "^4.21.2",
-    "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1",
     "three": "^0.170.0"
   },
   "devDependencies": {
-    "vite": "^6.0.5"
+    "vite": "^6.0.0"
   }
 }
